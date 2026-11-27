@@ -1,0 +1,15 @@
+CORREÇÃO DO ERRO ModuleNotFoundError: No module named 'modules'
+
+Extraia este ZIP no computador. Ele contém a pasta modules com os três arquivos necessários.
+No GitHub, envie a pasta modules para a RAIZ do repositório, no mesmo nível de app.py e requirements.txt.
+
+A estrutura precisa ficar assim:
+
+app.py
+requirements.txt
+modules/
+  __init__.py
+  engine.py
+  web_utils.py
+
+Depois faça commit e aguarde o Streamlit reiniciar. Não altere o app.py nem o requirements.txt para corrigir esse erro.
