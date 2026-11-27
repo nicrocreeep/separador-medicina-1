@@ -1,0 +1,21 @@
+ORGANIZADOR MEDICINA WEB 2.0
+
+1) Extraia este ZIP.
+2) Crie um repositório PRIVADO no GitHub.
+3) Envie somente os arquivos desta pasta para o repositório.
+4) Não envie banco SQLite, PDFs, planilhas Benner, relatórios ou arquivos de continuidade.
+5) Publique app.py no Streamlit Community Cloud e mantenha o app PRIVADO.
+6) Convide somente usuários autorizados.
+7) Teste primeiro com PDFs fictícios/anonimizados.
+
+IMPORTANTE:
+- Esta versão já incorpora o motor documental do desktop 1.27, adaptado para uma interface Streamlit.
+- A aplicação gera ZIPs; não acessa diretamente a unidade X: do computador.
+- Baixe todas as partes de DOSSIES_PRONTOS e o ZIP CONTINUIDADE_PENDENCIAS antes de fechar a sessão.
+- O Community Cloud pode reiniciar; seu armazenamento temporário não é persistente.
+- O Community Cloud hospeda aplicações nos EUA. Confirme que a aprovação interna cobre transferência internacional de dados médicos antes de usar documentos reais.
+- O OCR no Cloud precisa de teste prático. Não considere produção aprovada até comparar com a versão 1.27.
+
+Consulte README.md para instruções completas.
+
+- Ao baixar DOSSIES_PRONTOS, extraia todas as partes diretamente dentro da pasta oficial DOSSIE COLABORADORES.

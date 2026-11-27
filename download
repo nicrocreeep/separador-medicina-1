@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Operational / sensitive data
+*.pdf
+*.PDF
+*.xlsx
+*.xls
+*.csv
+*.sqlite
+*.sqlite3
+*.db
+*.zip
+uploads/
+outputs/
+workspaces/
+TEMP/
+CONTROLE/
+DADOS_COMPARTILHADOS/
+PENDENTES_CONFERENCIA/
+RELATORIOS/
+DOSSIÊ COLABORADORES/
+DOSSIÊ_COLABORADORES/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
