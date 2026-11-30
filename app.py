@@ -189,7 +189,65 @@ def _display_analysis_summary(analysis: dict) -> None:
         )
 
 
+def _date_review_widget_key(run_id: str, item_index: int, candidate_index: int) -> str:
+    return f"date_review_{run_id}_{item_index}_{candidate_index}"
+
+
+def _render_date_review_controls(analysis: dict) -> None:
+    review_items = [
+        (index, item) for index, item in enumerate(analysis.get("items", []))
+        if item.get("date_review_candidates")
+    ]
+    if not review_items:
+        return
+
+    st.subheader("Associações com diferença de data — conferência obrigatória")
+    st.warning(
+        "O sistema encontrou laudos com diferença exata de 1 dia em relação ao ASO. "
+        "A associação só será liberada se você confirmar manualmente cada divergência. "
+        "Sem confirmação, os arquivos permanecerão em PENDENTES_CONFERENCIA."
+    )
+    approvals: dict[int, bool] = {}
+    for item_index, item in review_items:
+        all_checked = True
+        with st.container(border=True):
+            st.markdown(
+                f"**{item.get('employee') or 'Colaborador não identificado'}** — "
+                f"{item.get('attendance_type') or 'Atendimento não identificado'} — "
+                f"ASO: {item.get('date') or 'data não identificada'}"
+            )
+            for candidate_index, candidate in enumerate(item.get("date_review_candidates", [])):
+                delta = int(candidate.get("delta_days", 0) or 0)
+                sign = "+1 dia" if delta > 0 else "-1 dia"
+                st.caption(
+                    f"Laudo: {candidate.get('filename')} · "
+                    f"Data do laudo: {candidate.get('exam_date')} · "
+                    f"Data do ASO: {candidate.get('aso_date')} · {sign} · "
+                    f"Exame(s): {', '.join(candidate.get('exam_keys', [])) or 'não detalhado'}"
+                )
+                if candidate.get("birth_date_confirmed"):
+                    st.caption(f"Data de nascimento conferida: {candidate.get('birth_date')}")
+                elif candidate.get("cpf_confirmed"):
+                    st.caption("CPF explícito compatível com o ASO.")
+                key = _date_review_widget_key(str(st.session_state.get("run_id", "run")), item_index, candidate_index)
+                checked = st.checkbox(
+                    "Confirmo que este laudo pertence a este atendimento, apesar da diferença de um dia.",
+                    key=key,
+                )
+                all_checked = all_checked and checked
+            approvals[item_index] = all_checked
+            if all_checked and item.get("can_be_ready_after_date_review"):
+                st.success("Todas as divergências deste pacote foram confirmadas. O pacote ficará pronto para a confirmação geral.")
+            elif all_checked and item.get("date_review_base_errors"):
+                st.error("A associação por data foi marcada, mas ainda existem outros bloqueios que impedem a liberação: "
+                         + "; ".join(item.get("date_review_base_errors", [])))
+            else:
+                st.info("Aguardando confirmação manual. Este pacote permanecerá em pendências.")
+    engine.apply_date_review_approvals(analysis, approvals)
+
+
 def _display_review(analysis: dict) -> None:
+    _render_date_review_controls(analysis)
     st.subheader("Revisão dos documentos")
     _display_analysis_summary(analysis)
     results = analysis.get("results", [])
@@ -197,7 +255,8 @@ def _display_review(analysis: dict) -> None:
         preferred = [
             "Arquivo original", "Arquivos originais do pacote", "Tipo identificado",
             "Colaborador", "CPF mascarado", "Tipo de atendimento", "Data no nome",
-            "Tipos de exames detectados", "Exames não localizados", "Status da conferência de exames",
+            "Tipos de exames detectados", "Exames não localizados", "Divergências de data para conferência",
+            "Status da associação por data", "Status da conferência de exames",
             "Identificação", "Resultado", "Destino final",
         ]
         columns = [c for c in preferred if any(c in row for row in results)]
@@ -436,7 +495,7 @@ def _start_complement(benner_upload, continuity_upload, aso_uploads) -> None:
 
 
 # Header
-st.markdown('<div class="main-title">🩺 Organizador Medicina Web 2.0</div>', unsafe_allow_html=True)
+st.markdown('<div class="main-title">🩺 Organizador Medicina Web 2.0.1</div>', unsafe_allow_html=True)
 st.markdown('<div class="subtle">Processamento documental, associação de ASOs e montagem de dossiês ocupacionais.</div>', unsafe_allow_html=True)
 st.write("")
 st.markdown(
@@ -504,6 +563,15 @@ if analysis is not None:
     st.markdown("### 2. Confirmar e gerar os arquivos")
     confirm_label = "CONFIRMAR ASSOCIAÇÕES E GERAR ZIP" if analysis.get("complement_mode") else "CONFIRMAR E GERAR DOSSIÊS ZIP"
     if st.button(confirm_label, type="primary", use_container_width=True, key=f"confirm_{st.session_state.run_id}", disabled=bool(st.session_state.get("final_result"))):
+        date_approvals = {}
+        for item_index, item in enumerate(analysis.get("items", [])):
+            candidates = item.get("date_review_candidates", [])
+            if candidates:
+                date_approvals[item_index] = all(
+                    bool(st.session_state.get(_date_review_widget_key(str(st.session_state.run_id), item_index, candidate_index), False))
+                    for candidate_index in range(len(candidates))
+                )
+        engine.apply_date_review_approvals(analysis, date_approvals)
         for idx, item in enumerate(analysis.get("items", [])):
             chosen = []
             for candidate in item.get("aso_candidates", []):
