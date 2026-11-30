@@ -12,7 +12,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from modules import engine
+from modules import engine, manual_review
 from modules.web_utils import (
     MAX_PDF_FILES,
     ZIP_PART_TARGET_BYTES,
@@ -276,6 +276,12 @@ def _display_review(analysis: dict) -> None:
         )
     else:
         st.info("A análise não gerou linhas de resultado. Confira se foram enviados PDFs válidos.")
+
+    # Central de revisão manual: permite visualizar, classificar e anexar PDFs
+    # antes da confirmação final. A operação permanece registrada no relatório.
+    manual_review.render_manual_review(
+        st, analysis, engine, str(st.session_state.get("run_id", "run"))
+    )
 
     candidates_found = 0
     for idx, item in enumerate(analysis.get("items", [])):
