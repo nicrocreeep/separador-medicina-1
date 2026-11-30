@@ -226,9 +226,13 @@ def _render_date_review_controls(analysis: dict) -> None:
                     f"Exame(s): {', '.join(candidate.get('exam_keys', [])) or 'não detalhado'}"
                 )
                 if candidate.get("birth_date_confirmed"):
-                    st.caption(f"Data de nascimento conferida: {candidate.get('birth_date')}")
-                elif candidate.get("cpf_confirmed"):
-                    st.caption("CPF explícito compatível com o ASO.")
+                    st.caption(
+                        f"Nascimento: {candidate.get('birth_date')} — corroborado por "
+                        f"{candidate.get('birth_date_corroboration', 'documento do mesmo colaborador')}"
+                    )
+                if candidate.get("cpf_confirmed"):
+                    st.caption("CPF explícito do laudo compatível com o ASO.")
+                st.caption(f"Base de identidade: {candidate.get('identity_basis', 'conferência manual necessária')}")
                 key = _date_review_widget_key(str(st.session_state.get("run_id", "run")), item_index, candidate_index)
                 checked = st.checkbox(
                     "Confirmo que este laudo pertence a este atendimento, apesar da diferença de um dia.",
@@ -495,7 +499,7 @@ def _start_complement(benner_upload, continuity_upload, aso_uploads) -> None:
 
 
 # Header
-st.markdown('<div class="main-title">🩺 Organizador Medicina Web 2.0.1</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="main-title">🩺 Organizador Medicina Web {engine.ENGINE_VERSION}</div>', unsafe_allow_html=True)
 st.markdown('<div class="subtle">Processamento documental, associação de ASOs e montagem de dossiês ocupacionais.</div>', unsafe_allow_html=True)
 st.write("")
 st.markdown(

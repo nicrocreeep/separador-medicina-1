@@ -14,6 +14,7 @@
 - [ ] Teste com PDF digitalizado (OCR real) aprovado.
 - [ ] Teste com planilha Benner sintética aprovado.
 - [ ] Teste de agrupamento UPSEG sintético aprovado.
+- [ ] Teste de laudo com diferença de 1 dia aprovado somente após confirmação manual.
 - [ ] ZIP de dossiês validado após extração.
 - [ ] ZIP de continuidade carregado numa nova sessão e validado.
 - [ ] Resultado comparado com a versão desktop 1.27 antes de usar dados reais.

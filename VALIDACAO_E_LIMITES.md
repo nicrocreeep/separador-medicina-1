@@ -1,4 +1,4 @@
-# Validação e limites — Organizador Medicina Web 2.0
+# Validação e limites — Organizador Medicina Web 2.0.2
 
 ## Origem do motor
 
@@ -7,7 +7,9 @@ O módulo `modules/engine.py` foi extraído/adaptado do motor da versão desktop
 ## Testes executados nesta entrega
 
 - Compilação Python (`compileall`) do app, módulos e testes: aprovada.
-- 6 testes automatizados com PDFs sintéticos e OCR simulado: aprovados.
+- 8 testes automatizados com PDFs sintéticos e OCR simulado: aprovados.
+- Associação candidata com diferença de exatamente 1 dia: aprovada apenas com exame solicitado, nome, atendimento e CPF/data de nascimento corroborados; a liberação exige confirmação manual.
+- Diferença de 1 dia sem identidade secundária corroborada: não é aceita como candidata.
 - Importação estrutural do `app.py` com Streamlit simulado: aprovada.
 - Teste sintético de importação Benner, identificação de colaborador e movimentação de ASO: aprovado.
 - Teste sintético de agrupamento UPSEG com prontuário consolidado e ASO separado: aprovado.
@@ -33,6 +35,7 @@ O módulo `modules/engine.py` foi extraído/adaptado do motor da versão desktop
 - O pacote de dossiês precisa ser extraído na pasta oficial `DOSSIE COLABORADORES`; as pastas dos colaboradores aparecem diretamente na raiz do ZIP.
 - O aplicativo não acessa diretamente a unidade de rede do computador e não substitui o processo interno de arquivamento na rede.
 - A complementação de ASOs segue a lógica de complementação já existente na versão desktop 1.27. Recuperar automaticamente ASOs que tenham sido classificados incorretamente como pendência exige uma evolução separada.
+- Laudos com diferença de exatamente 1 dia podem aparecer como candidatos para revisão manual; datas com diferença superior a 1 dia, divergência de atendimento, nome incompatível ou ausência de confirmação de identidade permanecem sem associação automática.
 
 ## Dados médicos e privacidade
 

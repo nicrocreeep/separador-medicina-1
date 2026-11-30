@@ -30,6 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
+ENGINE_VERSION = "2.0.2"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -2409,13 +2410,19 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 continue
             if not supporting_doc.get("birth_date"):
                 continue
-            if supporting_doc.get("attendance_type") != anchor.get("attendance_type"):
-                continue
             supporting_name = supporting_doc.get("name", "")
             if not (supporting_name and anchor_name and names_match(supporting_name, anchor_name)):
                 continue
             supporting_cpfs = set(supporting_doc.get("cpfs", set()))
-            if anchor.get("cpf") and supporting_cpfs and anchor["cpf"] not in supporting_cpfs:
+            # Em prontuários consolidados de muitas páginas, o tipo de atendimento
+            # pode não ser extraído de forma inequívoca (ou pode aparecer em mais
+            # de um formulário). Quando o CPF explícito do prontuário coincide com
+            # o CPF do ASO, nome + CPF + data do ASO são uma corroboração forte e
+            # não exigimos também o campo de atendimento no documento de apoio.
+            if anchor.get("cpf") and supporting_cpfs:
+                if anchor["cpf"] not in supporting_cpfs:
+                    continue
+            elif supporting_doc.get("attendance_type") != anchor.get("attendance_type"):
                 continue
             corroborating_birth_dates.add(supporting_doc["birth_date"])
         matched = []
@@ -2509,7 +2516,17 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                     "exam_keys": sorted(candidate_exam_keys | candidate_checklist_keys),
                     "birth_date": candidate_birth_date,
                     "birth_date_confirmed": birth_date_confirmed,
+                    "birth_date_corroboration": (
+                        "prontuário/documento da mesma pessoa (CPF + nome + data do ASO)"
+                        if birth_date_confirmed and not anchor_birth_date else
+                        "data de nascimento igual à do ASO" if birth_date_confirmed else "não corroborada"
+                    ),
                     "cpf_confirmed": cpf_confirmed,
+                    "identity_basis": (
+                        "CPF explícito coincidente no próprio laudo" if cpf_confirmed else
+                        "nascimento corroborado por documento com mesmo CPF, nome e data do ASO"
+                        if birth_date_confirmed else "identidade insuficiente"
+                    ),
                 })
                 candidate = dict(candidate)
                 candidate["date_mismatch_pending_review"] = True
@@ -2681,8 +2698,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         visual_radiography_included = any(doc.get("visual_radiography_confirmed_by_aso") for doc in matched)
         date_review_text = " | ".join(
             f"{candidate['filename']}: laudo {candidate['exam_date']} x ASO {candidate['aso_date']} "
-            f"({candidate['delta_days']:+d} dia(s)); nascimento "
-            f"{'confirmado' if candidate.get('birth_date_confirmed') else 'não confirmado'}"
+            f"({candidate['delta_days']:+d} dia(s)); identidade: {candidate.get('identity_basis', 'conferir')}"
             for candidate in date_review_candidates
         )
         report_row = {

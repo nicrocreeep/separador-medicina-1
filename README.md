@@ -1,4 +1,4 @@
-# Organizador Medicina Web 2.0
+# Organizador Medicina Web 2.0.2
 
 Aplicação Streamlit para processar lotes de documentos de Medicina Ocupacional, baseada no motor documental do Organizador Medicina desktop v1.27.
 
@@ -11,6 +11,7 @@ Aplicação Streamlit para processar lotes de documentos de Medicina Ocupacional
 - Classificação de ASO, prontuário, termo de alteração e exames reconhecidos pelo motor v1.27.
 - Reconhecimento de Ficha Clínica, laudos UPSEG/Mais Laudo e candidatos a radiografias visuais pelas regras já presentes na v1.27.
 - Agrupamento UPSEG com validação de identidade, data, tipo de atendimento e exames indicados no ASO.
+- Conferência manual de laudos com diferença exata de 1 dia em relação ao ASO, quando nome completo, atendimento, exame solicitado e CPF ou data de nascimento corroborada coincidem. A associação nunca é liberada automaticamente: exige marcação explícita na tela de revisão.
 - Checklist de exames do ASO.
 - Conferência de candidatos a ASO que estejam dentro de um prontuário e extração opcional de cópias independentes.
 - Complementação de pendências com ASOs novos, utilizando um ZIP de continuidade com PDFs pendentes e índice compacto.
@@ -45,7 +46,7 @@ Aplicação Streamlit para processar lotes de documentos de Medicina Ocupacional
 4. Acesse `https://share.streamlit.io/` e entre com GitHub.
 5. Crie um app a partir do repositório privado, selecione a branch `main` e o arquivo `app.py`.
 6. Nas configurações do app, mantenha a visibilidade **Private** e convide apenas as pessoas autorizadas.
-7. Selecione Python 3.11, quando a configuração de runtime estiver disponível, e aguarde a instalação das dependências.
+7. Nas configurações avançadas do deploy, selecione Python 3.12 e aguarde a instalação das dependências.
 8. Primeiro use PDFs fictícios ou anonimizados. Confirme que a aplicação inicia e que o mecanismo RapidOCR é carregado antes de testar lotes maiores.
 
 ## Usar a aplicação
@@ -81,4 +82,4 @@ python -m pytest -q
 streamlit run app.py
 ```
 
-Os testes automatizados usam PDFs sintéticos e um OCR simulado para validar as regras de associação e movimentação sem depender de dados reais. Faça também um teste visual do RapidOCR real no Community Cloud.
+Os testes automatizados usam PDFs sintéticos e um OCR simulado para validar as regras de associação e movimentação sem depender de dados reais. A conferência de diferença de 1 dia também exige aprovação explícita do usuário. Faça um teste visual do RapidOCR real no Community Cloud.

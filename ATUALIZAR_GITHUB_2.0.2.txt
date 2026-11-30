@@ -1,0 +1,14 @@
+ATUALIZAÇÃO 2.0.2 — GITHUB
+
+Substitua estes arquivos no mesmo repositório: 
+1. app.py (raiz)
+2. modules/engine.py
+3. tests/test_engine.py (opcional para execução de testes)
+4. CHANGELOG_2.0.2.md (opcional)
+
+Faça UM commit incluindo app.py e modules/engine.py. Aguarde o Streamlit concluir o deploy.
+Na tela, confirme que o título mostra “Organizador Medicina Web 2.0.2”.
+No CSV preliminar, confira se existem as colunas “Divergências de data para conferência” e “Status da associação por data”.
+Se essas informações não aparecerem, o deploy ainda está usando código antigo ou o commit não substituiu os arquivos corretos.
+
+O candidato com diferença de 1 dia permanece bloqueado até a pessoa confirmar manualmente a associação na tela.

@@ -109,7 +109,7 @@ def test_pending_index_export_is_json(tmp_path):
     with engine.db_connect() as con:
         con.execute(
             "INSERT INTO pending_document_index(sha256,original_name,metadata_json,indexed_at) VALUES(?,?,?,?)",
-            (sha, pending.name, json.dumps({"schema_version": 1, "name": "TESTE"}), "2026-11-27"),
+            (sha, pending.name, json.dumps({"schema_version": engine.PENDING_INDEX_SCHEMA_VERSION, "name": "TESTE", "birth_date": "14.02.1984", "page_count": 1}), "2026-11-27"),
         )
         con.commit()
     records = json.loads(export_pending_index().decode("utf-8"))
@@ -130,7 +130,7 @@ def test_continuity_archive_round_trip(tmp_path):
     with engine.db_connect() as con:
         con.execute(
             "INSERT INTO pending_document_index(sha256,original_name,metadata_json,indexed_at) VALUES(?,?,?,?)",
-            (sha, pending_path.name, json.dumps({"schema_version": 1, "name": "MARIA TESTE"}), "2026-11-27"),
+            (sha, pending_path.name, json.dumps({"schema_version": engine.PENDING_INDEX_SCHEMA_VERSION, "name": "MARIA TESTE", "birth_date": "14.02.1984", "page_count": 1}), "2026-11-27"),
         )
         con.commit()
     archives = build_output_archives(first_root, "TESTE")
@@ -202,3 +202,134 @@ def test_upseg_group_creates_merged_prontuario_and_separate_aso(tmp_path):
         names = zf.namelist()
         assert any(name.startswith("MARIA TESTE/") and "PRONTUARIO" in name for name in names)
         assert not any(name.startswith("DOSSIÊ_COLABORADORES/") for name in names)
+
+
+def test_one_day_exam_date_difference_requires_manual_review(tmp_path):
+    workspace = tmp_path / "one-day-date-review"
+    engine.configure_workspace(workspace)
+
+    make_pdf(
+        engine.ENTRY_DIR / "aso_maria.pdf",
+        "ATESTADO DE SAUDE OCUPACIONAL\n"
+        "Nome: MARIA TESTE\nCPF: 52998224725\n"
+        "RISCOS OCUPACIONAIS\nAPTO\nADMISSIONAL\n"
+        "DATA DO EXAME: 03/03/2026\n"
+        "EXAMES COMPLEMENTARES\n(X) ELETROCARDIOGRAMA\n(X) ESPIROMETRIA",
+    )
+    make_pdf(
+        engine.ENTRY_DIR / "ecg_maria.pdf",
+        "UPSEG MEDICINA DO TRABALHO\nLaudo Médico - ELETROCARDIOGRAMA\n"
+        "Nome: MARIA TESTE\nData de Nascimento: 14/02/1984\n"
+        "Indicação: ADMISSIONAL\nData do Exame: 03/03/2026\nConclusão: Normal",
+    )
+    make_pdf(
+        engine.ENTRY_DIR / "espirometria_maria.pdf",
+        "UPSEG MEDICINA DO TRABALHO\nLaudo de Espirometria\n"
+        "Nome: MARIA TESTE\nData de Nascimento: 14/02/1984\n"
+        "Indicação: ADMISSIONAL\nData do exame: 04/03/2026\n"
+        "Conclusão: exame de função pulmonar",
+    )
+    engine._ocr_engine = FakeOCR()
+    engine._ocr_error = None
+
+    analysis = engine.analyze_pdfs()
+    assert analysis["upseg_pending_count"] == 1
+    assert analysis["upseg_group_count"] == 0
+    item = next(item for item in analysis["items"] if item.get("is_upseg_group"))
+    assert item["date_review_required"] is True
+    assert item["ready"] is False
+    assert len(item["date_review_candidates"]) == 1
+    candidate = item["date_review_candidates"][0]
+    assert candidate["exam_date"] == "04.03.2026"
+    assert candidate["aso_date"] == "03.03.2026"
+    assert candidate["delta_days"] == 1
+    assert candidate["birth_date_confirmed"] is True
+    assert "ESPIROMETRIA" in candidate["exam_keys"]
+
+    # A aprovação precisa ser explícita; antes dela, o pacote permanece pendente.
+    engine.apply_date_review_approvals(analysis, {0: False})
+    assert item["ready"] is False
+    assert analysis["upseg_pending_count"] == 1
+
+    engine.apply_date_review_approvals(analysis, {0: True})
+    assert item["ready"] is True
+    assert analysis["upseg_group_count"] == 1
+    assert "manualmente" in analysis["results"][item["row_index"]]["Resultado"].lower()
+
+    movement = engine.execute_movement_plan(analysis)
+    assert movement["clinic_groups_created"] == 1
+    output_pdfs = sorted(engine.DOSSIER_DIR.rglob("*.pdf"))
+    assert len(output_pdfs) == 2
+    assert any(path.name.startswith("PRONTUARIO - MARIA TESTE") for path in output_pdfs)
+    assert any(path.name.startswith("ASO - MARIA TESTE") for path in output_pdfs)
+    merged = next(path for path in output_pdfs if path.name.startswith("PRONTUARIO"))
+    with engine.fitz.open(merged) as doc:
+        assert len(doc) == 2
+
+
+def test_one_day_date_difference_without_birthdate_or_matching_cpf_is_not_auto_candidate(tmp_path):
+    workspace = tmp_path / "one-day-date-no-identity"
+    engine.configure_workspace(workspace)
+    make_pdf(
+        engine.ENTRY_DIR / "aso_maria.pdf",
+        "ATESTADO DE SAUDE OCUPACIONAL\nNome: MARIA TESTE\nCPF: 52998224725\n"
+        "RISCOS OCUPACIONAIS\nAPTO\nADMISSIONAL\nDATA DO EXAME: 03/03/2026\n"
+        "EXAMES COMPLEMENTARES\n(X) ESPIROMETRIA",
+    )
+    make_pdf(
+        engine.ENTRY_DIR / "espirometria_sem_nascimento.pdf",
+        "UPSEG MEDICINA DO TRABALHO\nLaudo de Espirometria\n"
+        "Nome: MARIA TESTE\nIndicação: ADMISSIONAL\nData do exame: 04/03/2026\n"
+        "Conclusão: exame de função pulmonar",
+    )
+    engine._ocr_engine = FakeOCR()
+    engine._ocr_error = None
+    analysis = engine.analyze_pdfs()
+    assert not any(item.get("date_review_candidates") for item in analysis["items"])
+
+
+
+def test_one_day_review_uses_matching_cpf_in_supporting_prontuario_without_attendance_label(tmp_path):
+    workspace = tmp_path / "one-day-date-review-alex-pattern"
+    engine.configure_workspace(workspace)
+    make_pdf(
+        engine.ENTRY_DIR / "aso.pdf",
+        "ATESTADO DE SAUDE OCUPACIONAL\nNome: ALEX SANDRO LIMA ANUCIACAO\n"
+        "CPF: 01652439536\nRISCOS OCUPACIONAIS\nAPTO\nADMISSIONAL\n"
+        "DATA DO EXAME: 03/03/2026\nEXAMES COMPLEMENTARES\n(X) ESPIROMETRIA",
+    )
+    # Prontuário de apoio: confirma a pessoa por CPF, nome, nascimento e data,
+    # mas não tem um único tipo de atendimento extraível no conjunto das páginas.
+    make_pdf(
+        engine.ENTRY_DIR / "prontuario.pdf",
+        "UPSEG MEDICINA DO TRABALHO\nPRONTUARIO CLINICO\n"
+        "Nome: ALEX SANDRO LIMA ANUCIACAO\nCPF: 01652439536\n"
+        "Data de Nascimento: 14/02/1984\nData do exame: 03/03/2026\n"
+        "ESTILO DE VIDA E ANTECEDENTES",
+    )
+    make_pdf(
+        engine.ENTRY_DIR / "espirometria.pdf",
+        "UPSEG MEDICINA DO TRABALHO\nLaudo de Espirometria\n"
+        "Nome: ALEX SANDRO LIMA ANUCIACAO\nData de Nascimento: 14/02/1984\n"
+        "Indicação: ADMISSIONAL\nData do exame: 04/03/2026\n"
+        "Conclusão: exame de função pulmonar",
+    )
+    engine._ocr_engine = FakeOCR()
+    engine._ocr_error = None
+
+    analysis = engine.analyze_pdfs()
+    item = next(item for item in analysis["items"] if item.get("is_upseg_group"))
+    assert item["date_review_required"] is True
+    assert item["ready"] is False
+    assert len(item["date_review_candidates"]) == 1
+    candidate = item["date_review_candidates"][0]
+    assert candidate["exam_date"] == "04.03.2026"
+    assert candidate["aso_date"] == "03.03.2026"
+    assert candidate["birth_date_confirmed"] is True
+    assert "CPF" in candidate["identity_basis"] or "cpf" in candidate["identity_basis"].lower()
+
+    # Nunca é aprovada automaticamente: depende da confirmação humana.
+    engine.apply_date_review_approvals(analysis, {0: False})
+    assert item["ready"] is False
+    engine.apply_date_review_approvals(analysis, {0: True})
+    assert item["ready"] is True
