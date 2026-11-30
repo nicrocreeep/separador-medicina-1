@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.0.3"
+ENGINE_VERSION = "2.1.0"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -3503,6 +3503,13 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
     clinic_source_pdfs_removed = 0
     clinic_duplicates_skipped = 0
     for idx, item in enumerate(items, start=1):
+        # Um PDF anexado manualmente já será incorporado ao pacote de destino.
+        # Não o mova novamente como item isolado nem o envie para pendências.
+        if item.get("manual_attached_to") is not None:
+            if progress_callback:
+                progress_callback(0.65 + (idx / total) * 0.35,
+                                  f"Documento anexado manualmente — {item.get('manual_attachment_note', {}).get('filename', 'PDF')}")
+            continue
         row = results[item["row_index"]]
         if item.get("is_upseg_group"):
             try:
