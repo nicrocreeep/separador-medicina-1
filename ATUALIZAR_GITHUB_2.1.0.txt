@@ -1,0 +1,18 @@
+# Atualização 2.1.0 — GitHub
+
+A atualização foi integrada diretamente ao repositório.
+
+Arquivos:
+- app.py
+- modules/engine.py
+- modules/manual_review.py (novo)
+
+O Streamlit deverá detectar os commits e reiniciar a aplicação. Verifique se o cabeçalho mostra **Organizador Medicina Web 2.1.0**.
+
+Teste inicial recomendado:
+1. Use PDFs fictícios/anonimizados.
+2. Confirme que a Central de Conferência aparece após analisar o lote.
+3. Associe um PDF pendente a um pacote de teste.
+4. Confirme que o PDF aparece uma única vez no prontuário final.
+5. Teste a classificação manual de um PDF já dentro do pacote.
+6. Confira o relatório e o ZIP final.
