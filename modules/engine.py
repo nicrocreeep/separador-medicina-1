@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.0.2"
+ENGINE_VERSION = "2.0.3"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -703,7 +703,7 @@ EXAM_PATTERNS = {
     "ESPIROMETRIA": r"ESPIROMETRIA",
     "ELETROCARDIOGRAMA": r"ELETROCARDIOGRAMA|\bECG\b",
     "ELETROENCEFALOGRAMA": r"ELETROENCEFALOGRAMA|\bEEG\b",
-    "RADIOGRAFIA": r"RADIOGRAFIA|RAIO\s*X|\bRX\s+(?:TORAX|COLUNA|QUADRIS)",
+    "RADIOGRAFIA": r"RADIOGRAFIA|RA[I1L]O\s*X|\bRX\s+(?:TORAX|COLUNA|QUADRIS)",
     "PSICOSSOCIAL": r"AVALIACAO\s+PSICOLOGICA|AVALIACAO\s+PSICOSSOCIAL|ATESTADO\s+PSICOLOGICO",
     "EQUILIBRIO_ROMBERG": r"ROMBERG|AVALIACAO\s+DO\s+EQUILIBRIO|FUNCAO\s+CEREBELAR|VPPB",
     "HEMOGRAMA": r"\bHEMOGRAMA(?:\s+COMPLETO)?\b",
@@ -1986,11 +1986,11 @@ CHECKLIST_EXAM_PATTERNS = {
     "MANGANES": r"MANGANES",
     "TIPAGEM_SANGUINEA": r"TIPAGEM\s+SANGUINEA|GRUPO\s+SANGUINEO|FATOR\s+RH",
     "EXAME_TOXICOLOGICO": r"TOXICOLOGICO|TOXICOLOGIA",
-    "RX_TORAX_OIT": r"(?:RAIO\s*X|RX|RADIOGRAFIA).{0,45}TORAX(?:.{0,25}(?:OIT|PA))?|FOLHA\s+DE\s+LEITURA\s+RADIOLOGICA.{0,80}PNEUMOCONIOSE",
-    "RX_COLUNA_CERVICAL": r"(?:RAIO\s*X|RX|RADIOGRAFIA).{0,45}COLUNA\s+CERVICAL|RX\s+DIGITAL\s+DA\s+COLUNA\s+CERVICAL",
-    "RX_COLUNA_LOMBO_SACRA": r"(?:RAIO\s*X|RX|RADIOGRAFIA).{0,55}(?:COLUNA\s+)?LOMBO\s+SACRA|RX\s+DIGITAL\s+DA\s+COLUNA\s+LOMBO\s+SACRA",
-    "RX_QUADRIL": r"(?:RAIO\s*X|RX|RADIOGRAFIA).{0,40}QUADRIL|RADIOGRAFIA\s+DIGITAL\s+DA\s+BACIA",
-    "RADIOGRAFIA": r"RADIOGRAFIA|RAIO\s*X|\bRX\b",
+    "RX_TORAX_OIT": r"(?:RA[I1L]O\s*X|RX|RADIOGRAFIA).{0,45}TORAX(?:.{0,25}(?:OIT|PA))?|FOLHA\s+DE\s+LEITURA\s+RADIOLOGICA.{0,80}PNEUMOCONIOSE",
+    "RX_COLUNA_CERVICAL": r"(?:RA[I1L]O\s*X|RX|RADIOGRAFIA).{0,45}COLUNA\s+CERVICAL|RX\s+DIGITAL\s+DA\s+COLUNA\s+CERVICAL",
+    "RX_COLUNA_LOMBO_SACRA": r"(?:RA[I1L]O\s*X|RX|RADIOGRAFIA).{0,55}(?:COLUNA\s+)?LOMBO\s+SACRA|RX\s+DIGITAL\s+DA\s+COLUNA\s+LOMBO\s+SACRA",
+    "RX_QUADRIL": r"(?:RA[I1L]O\s*X|RX|RADIOGRAFIA).{0,40}QUADRIL|RADIOGRAFIA\s+DIGITAL\s+DA\s+BACIA",
+    "RADIOGRAFIA": r"RADIOGRAFIA|RA[I1L]O\s*X|\bRX\b",
 }
 
 CHECKLIST_RX_KEYS = {
@@ -2228,7 +2228,13 @@ def _page_has_large_radiology_image(page) -> bool:
     page_area = max(1.0, float(page.rect.width * page.rect.height))
     for image in page.get_images(full=True):
         xref, width, height = image[0], image[2], image[3]
-        if width < 700 or height < 650:
+        # Alguns PDFs da UPSEG exportam a radiografia em paisagem (ex.: 900x640).
+        # O limite anterior exigia pelo menos 650 px em ambos os lados e descartava
+        # esse formato válido. Mantemos resolução mínima e confirmação por área da
+        # página, proporção e metadados de identidade/data antes de associar.
+        long_side = max(width, height)
+        short_side = min(width, height)
+        if long_side < 800 or short_side < 500:
             continue
         for rect in page.get_image_rects(xref):
             area_ratio = (rect.width * rect.height) / page_area
