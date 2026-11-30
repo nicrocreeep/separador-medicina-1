@@ -311,7 +311,7 @@ def init_db():
         );
         """)
 
-PENDING_INDEX_SCHEMA_VERSION = 1
+PENDING_INDEX_SCHEMA_VERSION = 2
 
 def _compact_pending_metadata(info: dict) -> dict:
     """Persiste apenas metadados de associação; não guarda texto médico integral/OCR."""
@@ -324,6 +324,7 @@ def _compact_pending_metadata(info: dict) -> dict:
         "aso_count": int(info.get("aso_count", 0) or 0),
         "clinical_form": bool(info.get("clinical_form")),
         "name": info.get("name", ""),
+        "birth_date": info.get("birth_date", ""),
         "cpfs": sorted(set(info.get("cpfs", set()))),
         "cpf": info.get("cpf", ""),
         "cpf_candidates": sorted(set(info.get("cpf_candidates", set()))),
@@ -1853,6 +1854,39 @@ def _content_date(pages_text: list[str], is_aso: bool = False) -> tuple[str, str
     date_iso = ranked[0][0]
     return datetime.strptime(date_iso, "%Y-%m-%d").strftime("%d.%m.%Y"), "Data identificada por OCR/texto do conteúdo"
 
+def _content_birth_date(pages_text: list[str]) -> str:
+    """Extrai somente a data explicitamente rotulada como nascimento (DD.MM.AAAA)."""
+    for page in pages_text:
+        lines = page.splitlines()
+        for index, line in enumerate(lines):
+            folded = normalize_text(line)
+            if "DATA DE NASCIMENTO" not in folded and not re.search(r"\bNASCIMENTO\b", folded):
+                continue
+            dates = parse_date_tokens(line)
+            if not dates:
+                for next_line in lines[index + 1:index + 3]:
+                    dates = parse_date_tokens(next_line)
+                    if dates:
+                        break
+            if dates:
+                return datetime.strptime(dates[0], "%Y-%m-%d").strftime("%d.%m.%Y")
+    return ""
+
+
+def _signed_date_difference_days(document_date: str, aso_date: str) -> int | None:
+    """Retorna diferença em dias (laudo - ASO); None quando uma das datas não é válida."""
+    document_tokens = parse_date_tokens(document_date or "")
+    aso_tokens = parse_date_tokens(aso_date or "")
+    if not document_tokens or not aso_tokens:
+        return None
+    try:
+        document_day = datetime.strptime(document_tokens[0], "%Y-%m-%d").date()
+        aso_day = datetime.strptime(aso_tokens[0], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return (document_day - aso_day).days
+
+
 def _content_has_person(text: str, employee_name: str) -> bool:
     """Confirma o nome no próprio texto quando o layout tabular impede extrair o campo."""
     folded = normalize_text(text)
@@ -2307,6 +2341,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             elif len(labeled_cpfs) > 1:
                 cpf = None
             date_display, date_reason = _content_date(analysis_pages, is_aso=is_aso)
+            birth_date = _content_birth_date(analysis_pages)
             attendance_type, attendance_source = extract_attendance_type("\n".join(analysis_pages))
             document_info[str(path)] = {
                 "path": path, "pages": pages, "method": method, "full": full,
@@ -2316,6 +2351,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 "name": subject_name, "cpfs": labeled_cpfs, "cpf": cpf,
                 "cpf_candidates": cpf_candidates, "cpf_reason": cpf_reason,
                 "date": date_display, "date_reason": date_reason,
+                "birth_date": birth_date,
                 "attendance_type": attendance_type, "attendance_source": attendance_source,
                 "clinic_signal": _content_is_clinic_document(full),
                 "upseg_brand_signal": "UPSEG" in normalize_text(full),
@@ -2361,7 +2397,29 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         peer_anchors = [a for a in aso_anchors if (a.get("cpf") or "NOME:" + normalize_text(a.get("name", ""))) == anchor_key]
         anchor_date = anchor.get("date", "")
         anchor_name = anchor.get("name", "")
+        anchor_birth_date = anchor.get("birth_date", "")
+        # Alguns ASOs não trazem data de nascimento. Nesses casos, um laudo de data
+        # exata já vinculado pelo nome e atendimento pode corroborar a data de nascimento
+        # do laudo candidato que chegou um dia depois/antes.
+        corroborating_birth_dates = set()
+        for supporting_doc in document_info.values():
+            if supporting_doc.get("error") or supporting_doc.get("is_aso"):
+                continue
+            if supporting_doc.get("date") != anchor_date:
+                continue
+            if not supporting_doc.get("birth_date"):
+                continue
+            if supporting_doc.get("attendance_type") != anchor.get("attendance_type"):
+                continue
+            supporting_name = supporting_doc.get("name", "")
+            if not (supporting_name and anchor_name and names_match(supporting_name, anchor_name)):
+                continue
+            supporting_cpfs = set(supporting_doc.get("cpfs", set()))
+            if anchor.get("cpf") and supporting_cpfs and anchor["cpf"] not in supporting_cpfs:
+                continue
+            corroborating_birth_dates.add(supporting_doc["birth_date"])
         matched = []
+        date_review_candidates = []
         for candidate in document_info.values():
             if candidate.get("error") or candidate.get("is_aso"):
                 continue
@@ -2400,14 +2458,63 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 continue
 
             doc_date = candidate.get("date", "")
-            if doc_date and anchor_date and doc_date != anchor_date:
-                continue
-            if not doc_date and len(peer_anchors) > 1:
-                continue
-
             doc_attendance = candidate.get("attendance_type", "")
             anchor_attendance = anchor.get("attendance_type", "")
             if doc_attendance and anchor_attendance and doc_attendance != anchor_attendance:
+                continue
+
+            # Regra normal: a data do laudo deve coincidir com a data do ASO.
+            # Exceção controlada: diferença de exatamente 1 dia vira CANDIDATA À
+            # CONFERÊNCIA MANUAL somente quando nome, nascimento (ou CPF explícito),
+            # tipo de atendimento e exame solicitado pelo ASO também coincidirem.
+            if doc_date and anchor_date and doc_date != anchor_date:
+                delta_days = _signed_date_difference_days(doc_date, anchor_date)
+                requested_match_for_date_review = bool(
+                    (candidate_exam_keys | candidate_checklist_keys)
+                    & set(anchor.get("requested_exam_keys", set()))
+                )
+                candidate_birth_date = candidate.get("birth_date", "")
+                cpf_confirmed = bool(anchor.get("cpf") and doc_cpfs and anchor["cpf"] in doc_cpfs)
+                birth_date_confirmed = bool(
+                    candidate_birth_date
+                    and (
+                        (anchor_birth_date and anchor_birth_date == candidate_birth_date)
+                        or (
+                            len(corroborating_birth_dates) == 1
+                            and candidate_birth_date in corroborating_birth_dates
+                        )
+                    )
+                )
+                exact_name_confirmed = bool(
+                    doc_name and anchor_name and names_match(doc_name, anchor_name)
+                )
+                same_attendance_confirmed = bool(
+                    doc_attendance and anchor_attendance and doc_attendance == anchor_attendance
+                )
+                if not (
+                    delta_days in {-1, 1}
+                    and requested_match_for_date_review
+                    and exact_name_confirmed
+                    and same_attendance_confirmed
+                    and (cpf_confirmed or birth_date_confirmed)
+                ):
+                    continue
+                date_review_candidates.append({
+                    "source": str(candidate.get("path", "")),
+                    "filename": candidate.get("path").name if candidate.get("path") else "Documento sem nome",
+                    "exam_date": doc_date,
+                    "aso_date": anchor_date,
+                    "delta_days": delta_days,
+                    "attendance_type": doc_attendance,
+                    "exam_keys": sorted(candidate_exam_keys | candidate_checklist_keys),
+                    "birth_date": candidate_birth_date,
+                    "birth_date_confirmed": birth_date_confirmed,
+                    "cpf_confirmed": cpf_confirmed,
+                })
+                candidate = dict(candidate)
+                candidate["date_mismatch_pending_review"] = True
+                candidate["date_delta_days"] = delta_days
+            if not doc_date and len(peer_anchors) > 1:
                 continue
             if visual_radiography_match:
                 candidate = dict(candidate)
@@ -2530,6 +2637,18 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 folder_name = resolved_folder
                 update_local_folder_name(cpf or None, employee, folder_name)
 
+        # Guarda os bloqueios independentes da data antes de exigir aprovação humana.
+        base_errors = list(errors)
+        required_date_review = bool(date_review_candidates)
+        if required_date_review:
+            errors.append(
+                f"{len(date_review_candidates)} laudo(s) com diferença de 1 dia exigem confirmação manual da associação"
+            )
+        can_be_ready_after_date_review = (
+            not base_errors
+            and bool(employee and folder_name and date_display and attendance_type and unique_exam_paths)
+        )
+
         checklist = compare_aso_exam_checklist(anchor.get("requested_exam_details", {}), matched)
         checklist_missing_text = "; ".join(checklist.get("missing", []))
         checklist_uncertain_text = "; ".join(checklist.get("uncertain", []))
@@ -2560,6 +2679,12 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         display_name = f"PACOTE CLÍNICO — {employee or employee_from_aso or 'IDENTIDADE A CONFERIR'} — {len(source_paths)} PDFs"
         methods = sorted({doc.get("method", "") for doc in [anchor] + matched if doc.get("method")})
         visual_radiography_included = any(doc.get("visual_radiography_confirmed_by_aso") for doc in matched)
+        date_review_text = " | ".join(
+            f"{candidate['filename']}: laudo {candidate['exam_date']} x ASO {candidate['aso_date']} "
+            f"({candidate['delta_days']:+d} dia(s)); nascimento "
+            f"{'confirmado' if candidate.get('birth_date_confirmed') else 'não confirmado'}"
+            for candidate in date_review_candidates
+        )
         report_row = {
             "Arquivo original": display_name,
             "Arquivos originais do pacote": " | ".join(path.name for path in source_paths),
@@ -2583,6 +2708,10 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "Exames localizados nos PDFs associados": "; ".join(checklist.get("found", [])),
             "Exames não localizados": checklist_missing_text,
             "Correspondências para conferência": checklist_uncertain_text,
+            "Divergências de data para conferência": date_review_text,
+            "Status da associação por data": (
+                "AGUARDANDO CONFIRMAÇÃO MANUAL" if required_date_review else "DATA COMPATÍVEL"
+            ),
             "Status da conferência de exames": checklist_status_text,
             "Duplicados não incluídos": len(duplicate_paths),
             "Arquivos duplicados": " | ".join(path.name for path in duplicate_paths),
@@ -2604,6 +2733,11 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "aso_source": str(aso_path), "duplicate_sources": [str(path) for path in duplicate_paths],
             "source_count": len(source_paths), "unique_pages": total_pages,
             "exam_checklist": checklist,
+            "date_review_candidates": date_review_candidates,
+            "date_review_required": required_date_review,
+            "date_review_approved": False,
+            "date_review_base_errors": base_errors,
+            "can_be_ready_after_date_review": can_be_ready_after_date_review,
         }
         items.append(item)
         results.append(report_row)
@@ -2662,6 +2796,66 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         })
 
     return items, consumed, ready_count, review_count, new_people, results, content_cache, document_info
+
+def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> None:
+    """Aplica confirmações explícitas do usuário para laudos com diferença exata de 1 dia."""
+    items = analysis.get("items", [])
+    results = analysis.get("results", [])
+    for item_index, item in enumerate(items):
+        candidates = item.get("date_review_candidates", [])
+        if not candidates:
+            continue
+        approved = bool(approvals.get(item_index, False))
+        item["date_review_approved"] = approved
+        row_index = item.get("row_index")
+        if row_index is None or not (0 <= int(row_index) < len(results)):
+            continue
+        row = results[int(row_index)]
+        base_errors = list(item.get("date_review_base_errors", []))
+        can_be_ready = bool(item.get("can_be_ready_after_date_review"))
+        if approved and can_be_ready and not base_errors:
+            item["ready"] = True
+            item["date_review_required"] = False
+            row["Resultado"] = "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — divergência de data aceita manualmente"
+            row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de 1 dia"
+            row["Destino final"] = (
+                f"PRONTUARIO + ASO — {item.get('employee', '')} / "
+                f"{item.get('attendance_type', '')} / {item.get('date', '')}"
+            )
+            previous_uncertain = row.get("Correspondências para conferência", "")
+            approval_note = "Associação do(s) laudo(s) com diferença de 1 dia confirmada manualmente pelo usuário."
+            row["Correspondências para conferência"] = "; ".join(
+                value for value in (previous_uncertain, approval_note) if value
+            )
+        else:
+            item["ready"] = False
+            item["date_review_required"] = True
+            if approved and base_errors:
+                reason = "A data foi confirmada, mas existem outros bloqueios: " + "; ".join(base_errors)
+                row["Resultado"] = "CONFERIR — " + reason
+            else:
+                row["Resultado"] = "CONFERIR — associação com diferença de 1 dia aguardando confirmação manual"
+            row["Status da associação por data"] = "AGUARDANDO CONFIRMAÇÃO MANUAL"
+            row["Destino final"] = "PENDENTES_CONFERENCIA"
+
+    analysis["ready"] = sum(1 for item in items if item.get("ready"))
+    analysis["review"] = sum(1 for item in items if not item.get("ready"))
+    upseg_items = [item for item in items if item.get("is_upseg_group")]
+    ready_upseg_items = [item for item in upseg_items if item.get("ready")]
+    analysis["upseg_group_count"] = len(ready_upseg_items)
+    analysis["upseg_pending_count"] = len(upseg_items) - len(ready_upseg_items)
+    analysis["upseg_pdf_count"] = sum(int(item.get("source_count", 0) or 0) for item in ready_upseg_items)
+    checklist_items = [
+        item for item in items
+        if item.get("exam_checklist")
+        and item["exam_checklist"].get("state") not in {"sem_lista", "nenhum_marcado"}
+    ]
+    analysis["exam_checklist_count"] = len(checklist_items)
+    analysis["exam_checklist_alert_count"] = sum(
+        1 for item in checklist_items
+        if item["exam_checklist"].get("state") in {"faltando", "inconclusivo"}
+    )
+
 
 def create_upseg_merged_pdf(source_paths: list[Path], temp_path: Path) -> int:
     """Monta o prontuário único mantendo todas as páginas e PDFs multi-exame."""
@@ -2795,6 +2989,12 @@ def move_upseg_group_to_pending(item: dict) -> list[str]:
         source = Path(source_value)
         if not source.exists():
             continue
+        try:
+            if source.resolve().parent == PENDING_DIR.resolve():
+                moved_paths.append(str(source))
+                continue
+        except Exception:
+            pass
         destination = unique_original_name_path(PENDING_DIR, source.name)
         move_file_verified(source, destination, file_sha256(source))
         moved_paths.append(str(destination))
@@ -3159,7 +3359,7 @@ def analyze_pending_complement(aso_paths: list[Path], progress_callback=None) ->
         if aso_source not in selected_set:
             continue
         matched_aso_paths.add(aso_source)
-        if not item.get("ready"):
+        if not item.get("ready") and not item.get("can_be_ready_after_date_review"):
             rejected_group_count += 1
             rejected_rows[aso_source] = dict(built_results[item["row_index"]])
             continue
