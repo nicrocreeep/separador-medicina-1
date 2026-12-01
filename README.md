@@ -69,3 +69,16 @@ Importante: esta política **não libera** pacotes com identidade não confirmad
 - A visualização não libera o pacote automaticamente: não reduzimos a regra estrutural de segurança.
 - Alertas de checklist são apresentados separadamente de bloqueios estruturais. Somente pacotes efetivamente prontos aparecem como movimentáveis com ressalvas.
 - A política de checklist permite movimentar pacotes com exames faltantes/inconclusivos quando identidade, atendimento, data e associação estão seguros; o relatório marca o dossiê como **MOVIMENTADO COM RESSALVAS** e lista os exames não localizados.
+
+
+## Atualização 2.2.0 — Central de Conferência simplificada
+
+- A Central agora é o único local para resolver documentos não associados.
+- Cada PDF isolado pode ser visualizado e anexado a um prontuário confirmado ou excluído do lote.
+- Pacotes UPSEG bloqueados apenas pela quantidade mínima de laudos podem ser conferidos e liberados manualmente; bloqueios de identidade ou data continuam protegidos.
+- Removida a seção para reclassificar PDFs que já estavam dentro de pacotes.
+- Removido o campo de nome de quem conferiu.
+- O botão final fica bloqueado enquanto houver item sem decisão na Central.
+- A confirmação final encerra a Central daquele lote; ela não tenta mais abrir os caminhos temporários após a movimentação.
+- A aplicação gera somente ZIP dos dossiês e relatório, sem ZIP separado de continuidade/pendências.
+- Excluir um documento remove apenas a cópia temporária enviada nesta sessão; o original no computador do usuário não é apagado.
