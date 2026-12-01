@@ -192,10 +192,6 @@ def build_output_archives(workspace: Path, operation: str = "PROCESSAMENTO") -> 
         rel = file_path.relative_to(engine.ENTRY_DIR).as_posix()
         dossier_pairs.append((file_path, f"ARQUIVOS_NAO_MOVIMENTADOS/{rel}"))
 
-    for file_path in _all_files(engine.PENDING_DIR):
-        rel = file_path.relative_to(engine.PENDING_DIR).as_posix()
-        dossier_pairs.append((file_path, f"ARQUIVOS_NAO_MOVIMENTADOS/PENDENTES_CONFERENCIA/{rel}"))
-
     summary = {
         "application": "Organizador Medicina Web 2.2.0",
         "operation": operation,
@@ -214,7 +210,6 @@ def build_output_archives(workspace: Path, operation: str = "PROCESSAMENTO") -> 
     return {
         "dossier_archives": dossier_archives,
         "dossier_files": len(dossier_pairs),
-        "pending_files": len([p for p in _all_files(engine.PENDING_DIR) if p.suffix.lower() == ".pdf"]),
         "unassociated_asos": len([p for p in _all_files(engine.ENTRY_DIR) if p.suffix.lower() == ".pdf"]),
     }
 
