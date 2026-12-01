@@ -19,7 +19,6 @@ from modules.web_utils import (
     build_output_archives,
     extract_document_zip,
     inspect_pdf_batch,
-    load_continuity_archive,
     safe_read_file,
     stage_pdf_uploads,
 )
@@ -63,8 +62,8 @@ def _new_workspace() -> str:
         )
     if old_root and old_analysis is not None and old_result is not None:
         raise RuntimeError(
-            "Já existem ZIPs prontos nesta sessão. Baixe todas as partes dos dossiês e da continuidade; "
-            "depois use 'Limpar sessão e arquivos temporários' antes de iniciar outro lote. Isso evita apagar resultados ainda não baixados."
+            "Já existem dossiês prontos nesta sessão. Baixe todas as partes antes de iniciar outro lote. "
+            "Depois use 'Limpar sessão e arquivos temporários' para liberar o espaço temporário."
         )
     if old_root:
         _cleanup_workspace(old_root)
@@ -93,7 +92,7 @@ def _reset_session() -> None:
     for key in (
         "workspace_root", "analysis", "analysis_mode", "final_result",
         "archive_result", "run_id", "last_benner_stats", "preflight",
-        "benner_normal", "docs_normal", "benner_complement", "continuity_zip", "aso_complement",
+        "benner_normal", "docs_normal",
     ):
         st.session_state.pop(key, None)
 
@@ -370,12 +369,12 @@ def _rows_to_csv(rows: list[dict]) -> bytes:
 
 def _display_downloads(result: dict, archives: dict) -> None:
     st.success("Processamento concluído e arquivos de saída gerados.")
-    cols = st.columns(5)
+    cols = st.columns(4)
     cols[0].metric("PDFs analisados", result.get("total", 0))
     cols[1].metric("Itens movimentados", result.get("moved", 0))
-    cols[2].metric("Enviados para conferência", result.get("pending_moved", 0))
+    cols[2].metric("Excluídos do lote", result.get("manual_excluded", 0))
     cols[3].metric("Falhas de movimentação", result.get("move_errors", 0))
-    cols[4].metric("Dossiês com ressalvas", result.get("checklist_warning_groups", 0))
+
     checklist_alerts = result.get("checklist_alerts", [])
     if checklist_alerts:
         st.warning(
@@ -395,10 +394,11 @@ def _display_downloads(result: dict, archives: dict) -> None:
                     st.write("Exames não localizados: " + str(alert["missing"]))
                 if alert.get("uncertain"):
                     st.write("Correspondências inconclusivas: " + str(alert["uncertain"]))
+
     st.markdown("### Baixar dossiês prontos")
     dossier_archives = archives.get("dossier_archives", [])
     if dossier_archives:
-        st.caption("Os ZIPs são divididos em partes para evitar arquivos de download muito grandes. Extraia todas as partes na mesma pasta.")
+        st.caption("Baixe todas as partes do ZIP e extraia-as na pasta de destino autorizada.")
         for idx, path in enumerate(dossier_archives, start=1):
             try:
                 data = safe_read_file(path, max_bytes=180 * 1024 * 1024)
@@ -414,24 +414,6 @@ def _display_downloads(result: dict, archives: dict) -> None:
     else:
         st.info("Nenhum documento pronto foi gerado neste processamento.")
 
-    st.markdown("### Pacote de continuidade das pendências")
-    st.caption(
-        "Guarde este ZIP em local autorizado. Na próxima complementação, envie-o junto com a planilha Benner atualizada "
-        "e os novos ASOs. Ele contém os PDFs ainda pendentes e somente os metadados mínimos para evitar releitura." 
-    )
-    for idx, path in enumerate(archives.get("continuity_archives", []), start=1):
-        try:
-            data = safe_read_file(path, max_bytes=180 * 1024 * 1024)
-            st.download_button(
-                f"Baixar continuidade — parte {idx}/{len(archives['continuity_archives'])} ({path.stat().st_size / 1024 / 1024:.1f} MB)",
-                data=data,
-                file_name=path.name,
-                mime="application/zip",
-                key=f"download_continuity_{st.session_state.run_id}_{idx}",
-            )
-        except Exception as exc:
-            st.error(f"Não foi possível preparar {path.name}: {exc}")
-
     report_path = result.get("report")
     if report_path and Path(report_path).exists():
         st.download_button(
@@ -442,9 +424,8 @@ def _display_downloads(result: dict, archives: dict) -> None:
             key=f"download_final_report_{st.session_state.run_id}",
         )
     st.info(
-        f"Conteúdo preparado: {archives.get('dossier_files', 0)} arquivos de saída; "
-        f"{archives.get('pending_files', 0)} PDFs continuam pendentes; "
-        f"{archives.get('unassociated_asos', 0)} ASOs aguardam associação."
+        f"Arquivos incluídos nos dossiês: {archives.get('dossier_files', 0)}. "
+        "Esta versão não gera ZIP separado de pendências; todos os itens precisam ser resolvidos na Central antes da confirmação."
     )
 
 
@@ -515,62 +496,6 @@ def _start_normal_processing(benner_upload, document_uploads) -> None:
         ENGINE_LOCK.release()
 
 
-def _start_complement(benner_upload, continuity_upload, aso_uploads) -> None:
-    if not benner_upload:
-        st.error("Envie a planilha XLSX atualizada do Benner.")
-        return
-    if not continuity_upload:
-        st.error("Envie todas as partes ZIP de continuidade geradas pelo Organizador Medicina Web.")
-        return
-    if not aso_uploads:
-        st.error("Envie os novos ASOs que chegaram depois dos exames.")
-        return
-    if not ENGINE_LOCK.acquire(blocking=False):
-        st.error("Outro usuário está executando um processamento. Aguarde e tente novamente.")
-        return
-    try:
-        _check_upload_total([benner_upload, *continuity_upload, *aso_uploads])
-        workspace_root = _new_workspace()
-        st.session_state.workspace_root = workspace_root
-        st.session_state.run_id = uuid.uuid4().hex[:10]
-        st.session_state.analysis = None
-        st.session_state.final_result = None
-        st.session_state.archive_result = None
-        workspace = Path(workspace_root)
-        _configure_session_workspace()
-        benner_stats = _import_benner(benner_upload, workspace)
-        pending_paths, archived_asos, warnings = load_continuity_archive(continuity_upload, workspace)
-        selected_asos, stage_warnings = _stage_input_uploads(aso_uploads, workspace)
-        selected_asos = list(dict.fromkeys(archived_asos + selected_asos))
-        if not pending_paths:
-            st.warning("O pacote de continuidade não contém PDFs em PENDENTES_CONFERENCIA.")
-        if not selected_asos:
-            st.error("Nenhum ASO foi encontrado para complementar as pendências.")
-            return
-        preflight = inspect_pdf_batch(pending_paths + selected_asos)
-        if preflight["pages"] > MAX_TOTAL_PAGES:
-            st.error(f"O conjunto tem {preflight['pages']:,} páginas; limite inicial: {MAX_TOTAL_PAGES:,}.")
-            return
-        progress = st.progress(0.0)
-        status = st.empty()
-        callback = _progress_callback(progress, status, {"time": 0.0})
-        with st.spinner("Comparando os novos ASOs com os metadados das pendências..."):
-            _configure_session_workspace()
-            aso_paths = sorted(p.resolve() for p in engine.ENTRY_DIR.glob("*.pdf"))
-            analysis = engine.analyze_pending_complement(aso_paths, progress_callback=callback)
-        st.session_state.analysis = analysis
-        st.session_state.analysis_mode = "COMPLEMENTACAO_ASO"
-        st.session_state.last_benner_stats = benner_stats
-        st.session_state.active_upload_warnings = warnings + stage_warnings
-        st.session_state.preflight = preflight
-        progress.progress(0.65)
-        status.caption("Comparação concluída. Confira as associações antes de confirmar.")
-    except Exception as exc:
-        st.error(f"Não foi possível complementar as pendências: {exc}")
-    finally:
-        ENGINE_LOCK.release()
-
-
 # Header
 st.markdown(f'<div class="main-title">🩺 Organizador Medicina Web {engine.ENGINE_VERSION}</div>', unsafe_allow_html=True)
 st.markdown('<div class="subtle">Processamento documental, associação de ASOs e montagem de dossiês ocupacionais.</div>', unsafe_allow_html=True)
@@ -584,96 +509,99 @@ st.markdown(
 
 with st.sidebar:
     st.header("Operação")
-    mode = st.radio(
-        "Selecione o processamento",
-        ["Novo lote de documentos", "Complementar pendências com ASOs"],
-        key="operation_mode",
-    )
+    st.caption("Novo lote de documentos")
     st.divider()
     st.caption("Motor documental baseado nas regras do Organizador Medicina desktop v1.27.")
-    st.caption("Processamentos são serializados neste protótipo para evitar conflitos no OCR e no banco SQLite.")
+    st.caption("A Central de Conferência é usada antes da confirmação final para anexar documentos ou excluí-los do lote.")
     if st.button("Limpar sessão e arquivos temporários", use_container_width=True):
         _reset_session()
         st.rerun()
 
-if mode == "Novo lote de documentos":
-    st.subheader("1. Enviar documentos")
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        benner_upload = st.file_uploader(
-            "Planilha Benner (.xlsx)", type=["xlsx"], key="benner_normal",
-            help="Use a exportação atual do Benner, contendo CPF e nome dos colaboradores.",
-        )
-    with col2:
-        document_uploads = st.file_uploader(
-            "PDFs ou ZIP com PDFs", type=["pdf", "zip"], accept_multiple_files=True,
-            key="docs_normal", help="Para muitos documentos, prefira reunir os PDFs em um ZIP."
-        )
-    st.caption(
-        f"Limites operacionais iniciais: até {MAX_PDF_FILES:,} PDFs, {MAX_TOTAL_PAGES:,} páginas "
-        f"e {MAX_TOTAL_UPLOAD_BYTES / 1024 / 1024:.0f} MB enviados por execução. São limites de segurança do protótipo, não garantia de desempenho."
+st.subheader("1. Enviar documentos")
+col1, col2 = st.columns([1, 1])
+with col1:
+    benner_upload = st.file_uploader(
+        "Planilha Benner (.xlsx)", type=["xlsx"], key="benner_normal",
+        help="Use a exportação atual do Benner, contendo CPF e nome dos colaboradores.",
     )
-    if st.button("ANALISAR DOCUMENTOS", type="primary", use_container_width=True, key="start_normal"):
-        _start_normal_processing(benner_upload, document_uploads)
-else:
-    st.subheader("1. Complementar atendimentos que ficaram sem ASO")
-    col1, col2 = st.columns(2)
-    with col1:
-        benner_upload = st.file_uploader("Planilha Benner atualizada (.xlsx)", type=["xlsx"], key="benner_complement")
-        continuity_upload = st.file_uploader(
-            "Pacote(s) de continuidade anterior (.zip)", type=["zip"], accept_multiple_files=True, key="continuity_zip",
-            help="Envie todas as partes CONTINUIDADE_PENDENCIAS baixadas na execução anterior."
-        )
-    with col2:
-        aso_uploads = st.file_uploader(
-            "Novos ASOs (.pdf ou ZIP somente com ASOs)", type=["pdf", "zip"], accept_multiple_files=True,
-            key="aso_complement", help="Inclua ASOs recém-chegados e, se necessário, ASOs não associados do pacote anterior."
-        )
-    if st.button("COMPLEMENTAR PENDÊNCIAS COM ASOs", type="primary", use_container_width=True, key="start_complement"):
-        _start_complement(benner_upload, continuity_upload, aso_uploads)
+with col2:
+    document_uploads = st.file_uploader(
+        "PDFs ou ZIP com PDFs", type=["pdf", "zip"], accept_multiple_files=True,
+        key="docs_normal", help="Para muitos documentos, prefira reunir os PDFs em um ZIP."
+    )
+st.caption(
+    f"Limites operacionais iniciais: até {MAX_PDF_FILES:,} PDFs, {MAX_TOTAL_PAGES:,} páginas "
+    f"e {MAX_TOTAL_UPLOAD_BYTES / 1024 / 1024:.0f} MB enviados por execução. São limites de segurança do protótipo, não garantia de desempenho."
+)
+if st.button("ANALISAR DOCUMENTOS", type="primary", use_container_width=True, key="start_normal"):
+    _start_normal_processing(benner_upload, document_uploads)
 
-# Persist the analysis in session state between the review and confirmation reruns.
+# Persist the analysis in session state between review and confirmation reruns.
 analysis = st.session_state.get("analysis")
+final_result = st.session_state.get("final_result")
+archive_result = st.session_state.get("archive_result")
+
 if analysis is not None:
     st.divider()
-    _display_review(analysis)
-    st.markdown("### 2. Confirmar e gerar os arquivos")
-    confirm_label = "CONFIRMAR ASSOCIAÇÕES E GERAR ZIP" if analysis.get("complement_mode") else "CONFIRMAR E GERAR DOSSIÊS ZIP"
-    if st.button(confirm_label, type="primary", use_container_width=True, key=f"confirm_{st.session_state.run_id}", disabled=bool(st.session_state.get("final_result"))):
-        date_approvals = {}
-        for item_index, item in enumerate(analysis.get("items", [])):
-            candidates = item.get("date_review_candidates", [])
-            if candidates:
-                date_approvals[item_index] = all(
-                    bool(st.session_state.get(_date_review_widget_key(str(st.session_state.run_id), item_index, candidate_index), False))
-                    for candidate_index in range(len(candidates))
+    if final_result is None:
+        _display_review(analysis)
+        unresolved = manual_review.unresolved_count(analysis)
+        st.markdown("### 2. Confirmar e gerar os dossiês")
+        if unresolved:
+            st.warning(
+                f"Existem {unresolved} item(ns) aguardando decisão na Central de Conferência. "
+                "Anexe ao prontuário correto, confirme manualmente o pacote ou exclua o item do lote."
+            )
+        confirm_label = "CONFIRMAR E GERAR DOSSIÊS ZIP"
+        if st.button(
+            confirm_label,
+            type="primary",
+            use_container_width=True,
+            key=f"confirm_{st.session_state.run_id}",
+            disabled=bool(unresolved),
+        ):
+            date_approvals = {}
+            for item_index, item in enumerate(analysis.get("items", [])):
+                candidates = item.get("date_review_candidates", [])
+                if candidates:
+                    date_approvals[item_index] = all(
+                        bool(st.session_state.get(_date_review_widget_key(str(st.session_state.run_id), item_index, candidate_index), False))
+                        for candidate_index in range(len(candidates))
+                    )
+            engine.apply_date_review_approvals(analysis, date_approvals)
+            unresolved_after_dates = manual_review.unresolved_count(analysis)
+            if unresolved_after_dates:
+                st.error(
+                    f"Depois da conferência das datas ainda existem {unresolved_after_dates} item(ns) sem decisão. "
+                    "Resolva-os na Central antes de gerar os dossiês."
                 )
-        engine.apply_date_review_approvals(analysis, date_approvals)
-        for idx, item in enumerate(analysis.get("items", [])):
-            chosen = []
-            for candidate in item.get("aso_candidates", []):
-                key = f"aso_page_{st.session_state.run_id}_{idx}_{candidate.get('page_index', 0)}"
-                if st.session_state.get(key, False):
-                    chosen.append(candidate)
-            item["extract_aso_pages"] = chosen
-        progress = st.progress(0.65)
-        status = st.empty()
-        callback = _progress_callback(progress, status, {"time": 0.0})
-        try:
-            with st.spinner("Validando os PDFs, montando prontuários e preparando os ZIPs..."):
-                result, archives = _confirm_and_generate(callback)
-            st.session_state.final_result = result
-            st.session_state.archive_result = archives
-            st.success("Arquivos gerados. Baixe todas as partes e o pacote de continuidade abaixo.")
-        except Exception as exc:
-            st.error(f"A montagem dos dossiês falhou. Os arquivos que ainda não foram publicados permanecem no espaço temporário da sessão. Detalhe: {exc}")
-    if st.session_state.get("final_result") and st.session_state.get("archive_result"):
-        st.divider()
-        _display_downloads(st.session_state.final_result, st.session_state.archive_result)
+            else:
+                for idx, item in enumerate(analysis.get("items", [])):
+                    chosen = []
+                    for candidate in item.get("aso_candidates", []):
+                        key = f"aso_page_{st.session_state.run_id}_{idx}_{candidate.get('page_index', 0)}"
+                        if st.session_state.get(key, False):
+                            chosen.append(candidate)
+                    item["extract_aso_pages"] = chosen
+                progress = st.progress(0.65)
+                status = st.empty()
+                callback = _progress_callback(progress, status, {"time": 0.0})
+                try:
+                    with st.spinner("Validando os PDFs, montando prontuários e preparando os ZIPs..."):
+                        result, archives = _confirm_and_generate(callback)
+                    st.session_state.final_result = result
+                    st.session_state.archive_result = archives
+                    st.success("Dossiês gerados. Baixe o ZIP e o relatório abaixo.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"A montagem dos dossiês falhou. Os arquivos que ainda não foram publicados permanecem na sessão. Detalhe: {exc}")
+    else:
+        st.success("Processamento concluído. A Central de Conferência foi encerrada para este lote.")
+        if archive_result:
+            _display_downloads(final_result, archive_result)
 
 st.divider()
 st.caption(
-    "Versão Web em validação. A classificação e as regras de associação foram transportadas do código desktop 1.27; "
-    "a interface, o armazenamento de sessão e a entrega em ZIP foram adaptados para navegador. "
-    "Valide sempre os resultados antes de utilizar os arquivos em dossiês oficiais."
+    "Versão Web em validação. A Central de Conferência deve ser concluída antes da confirmação final. "
+    "O sistema não gera ZIP separado de pendências; confira os resultados antes de utilizar os dossiês oficiais."
 )
