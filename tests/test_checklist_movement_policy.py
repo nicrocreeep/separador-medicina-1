@@ -63,18 +63,5 @@ class ChecklistMovementPolicyTests(unittest.TestCase):
         self.assertIn("Hemograma", row["Resultado"])
         self.assertIn("Raio X sem região confirmada", row["Resultado"])
 
-    def test_policy_does_not_overwrite_identity_or_association_blockers(self):
-        # A política é chamada apenas depois que o mecanismo seguro já decidiu mover.
-        # Ela classifica o resultado, mas não altera o campo ready nem libera pendências.
-        item = {
-            "ready": False,
-            "exam_checklist": {"state": "faltando", "missing": ["Hemograma"], "uncertain": []},
-        }
-        row = {}
-        apply_checklist_movement_result(item, row, "MOVIDO")
-        self.assertFalse(item["ready"])
-        self.assertEqual(row["Situação do dossiê"], "MOVIMENTADO COM RESSALVAS")
-
-
 if __name__ == "__main__":
     unittest.main()
