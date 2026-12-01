@@ -503,7 +503,7 @@ st.write("")
 st.markdown(
     '<div class="security-note"><b>Documentos confidenciais:</b> os arquivos enviados são processados no ambiente de hospedagem. '
     'Mantenha esta aplicação privada, restrinja o acesso aos usuários autorizados e não publique documentos ou bases no GitHub. '
-    'Baixe os resultados e o pacote de continuidade antes de encerrar a sessão.</div>',
+    'Baixe os dossiês e o relatório antes de encerrar a sessão.</div>',
     unsafe_allow_html=True,
 )
 
