@@ -1,15 +1,21 @@
+from __future__ import annotations
+
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 from modules.manual_review import (
-    ATTACHMENT_TYPES,
-    _append_unique_csv_value,
     _safe_package_target,
-    _quantity_blocked_upseg_packages,
+    confirm_blocked_package,
+    exclude_document,
+    exclude_package,
+    unresolved_count,
 )
 
 
 class ManualReviewSafetyTests(unittest.TestCase):
-    def _item(self):
+    def _package(self, ready: bool = True):
         return {
             "is_upseg_group": True,
             "aso_source": "/tmp/aso.pdf",
@@ -17,55 +23,84 @@ class ManualReviewSafetyTests(unittest.TestCase):
             "folder_name": "COLABORADOR TESTE",
             "date": "14.01.2026",
             "attendance_type": "DEMISSIONAL",
-            "ready": True,
+            "ready": ready,
+            "exam_sources": ["/tmp/hemograma.pdf"],
+            "source_files": ["/tmp/aso.pdf", "/tmp/hemograma.pdf"],
+            "row_index": 0,
         }
 
     def test_ready_confirmed_package_is_valid_target(self):
-        self.assertTrue(_safe_package_target(self._item(), {}))
+        self.assertTrue(_safe_package_target(self._package(), {}))
 
     def test_pending_date_review_blocks_manual_attachment(self):
-        item = self._item()
+        item = self._package()
         item["date_review_required"] = True
         item["date_review_approved"] = False
         self.assertFalse(_safe_package_target(item, {}))
 
     def test_missing_identity_blocks_manual_attachment(self):
-        item = self._item()
+        item = self._package()
         item["employee"] = ""
         self.assertFalse(_safe_package_target(item, {}))
 
-    def test_only_quantity_block_can_be_released_by_manual_attachment(self):
-        item = self._item()
-        item["ready"] = False
-        row = {"Resultado": "CONFERIR - Não há quantidade suficiente de laudos distintos"}
-        self.assertTrue(_safe_package_target(item, row))
-        row["Resultado"] = "CONFERIR - CPF e nome não foram confirmados"
-        self.assertFalse(_safe_package_target(item, row))
-
-    def test_quantity_blocked_upseg_package_is_exposed_for_manual_review(self):
-        item = self._item()
-        item["ready"] = False
-        item["row_index"] = 0
-        item["exam_sources"] = ["/tmp/hemograma.pdf"]
+    def test_quantity_blocked_package_can_be_released_manually(self):
+        item = self._package(ready=False)
         row = {"Resultado": "CONFERIR - Não há quantidade suficiente de laudos distintos para montar o prontuário"}
-        result = _quantity_blocked_upseg_packages({"items": [item], "results": [row]})
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0][1]["employee"], "COLABORADOR TESTE")
+        analysis = {"items": [item], "results": [row]}
 
-    def test_checklist_alert_alone_is_not_a_quantity_blocker(self):
-        item = self._item()
-        item["ready"] = False
-        item["row_index"] = 0
-        row = {"Resultado": "CONFERIR - Exames não localizados no checklist"}
-        self.assertEqual(_quantity_blocked_upseg_packages({"items": [item], "results": [row]}), [])
+        self.assertEqual(unresolved_count(analysis), 1)
+        confirm_blocked_package(analysis, 0, confirmed=True)
 
-    def test_lombosacral_manual_classification_exists(self):
-        self.assertEqual(ATTACHMENT_TYPES["Raio X da coluna lombossacra"], "RX_COLUNA_LOMBO_SACRA")
+        self.assertTrue(item["ready"])
+        self.assertTrue(item["manual_package_approved"])
+        self.assertEqual(unresolved_count(analysis), 0)
+        self.assertIn("CONFERIDO MANUALMENTE", row["Resultado"])
 
-    def test_csv_note_is_not_duplicated(self):
-        row = {"Classificações manuais": "PDF A: Audiometria"}
-        _append_unique_csv_value(row, "Classificações manuais", "PDF A: Audiometria")
-        self.assertEqual(row["Classificações manuais"], "PDF A: Audiometria")
+    def test_manual_release_does_not_override_identity_or_date_block(self):
+        item = self._package(ready=False)
+        item["date_review_required"] = True
+        row = {"Resultado": "CONFERIR - Não há quantidade suficiente de laudos distintos"}
+        analysis = {"items": [item], "results": [row]}
+        with self.assertRaises(ValueError):
+            confirm_blocked_package(analysis, 0, confirmed=True)
+        self.assertFalse(item["ready"])
+
+    def test_excluding_a_blocked_package_resolves_central_without_deleting_local_original(self):
+        item = self._package(ready=False)
+        row = {"Arquivo original": "Pacote clínico"}
+        analysis = {"items": [item], "results": [row]}
+        exclude_package(analysis, 0)
+        self.assertTrue(item["manual_excluded"])
+        self.assertEqual(unresolved_count(analysis), 0)
+        self.assertIn("EXCLUÍDO MANUALMENTE", row["Resultado"])
+
+    def test_excluding_standalone_document_only_marks_upload_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / "ENTRADAS"
+            pending = root / "PENDENTES"
+            entry.mkdir()
+            pending.mkdir()
+            pdf = entry / "arquivo.pdf"
+            pdf.write_bytes(b"%PDF-test")
+            engine = SimpleNamespace(ENTRY_DIR=entry, PENDING_DIR=pending)
+            item = {"source": str(pdf), "row_index": 0, "ready": False}
+            row = {"Arquivo original": "arquivo.pdf"}
+            analysis = {"items": [item], "results": [row]}
+
+            exclude_document(analysis, 0, engine)
+
+            self.assertTrue(item["manual_excluded"])
+            self.assertTrue(pdf.exists(), "A cópia não deve ser apagada antes da confirmação final.")
+            self.assertEqual(unresolved_count(analysis), 0)
+            self.assertIn("EXCLUÍDO MANUALMENTE", row["Resultado"])
+
+    def test_manual_release_requires_explicit_confirmation(self):
+        item = self._package(ready=False)
+        row = {"Resultado": "CONFERIR - Não há quantidade suficiente de laudos distintos"}
+        analysis = {"items": [item], "results": [row]}
+        with self.assertRaises(ValueError):
+            confirm_blocked_package(analysis, 0, confirmed=False)
 
 
 if __name__ == "__main__":
