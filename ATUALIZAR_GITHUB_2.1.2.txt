@@ -1,0 +1,20 @@
+# Atualização 2.1.2 — checklist com ressalvas
+
+A versão 2.1.2 foi integrada diretamente à branch main.
+
+Arquivos atualizados:
+- app.py
+- modules/engine.py
+- README.md
+
+Arquivo de teste:
+- tests/test_checklist_movement_policy.py
+
+Nova documentação:
+- CHANGELOG_2.1.2.md
+
+O Streamlit deverá detectar os commits e reiniciar. Confira se o cabeçalho mostra Organizador Medicina Web 2.1.2.
+
+Depois, faça um lote pequeno de teste. Na tela de revisão, os pacotes com exames ausentes/inconclusivos aparecem com aviso de que serão movimentados com ressalvas. Após a confirmação, a tela final mostra a métrica "Dossiês com ressalvas", e o CSV final registra a situação individual de cada colaborador.
+
+Atenção: identidade, associação e integridade continuam sendo critérios obrigatórios. A alteração não autoriza movimentar um pacote cuja identidade ou atendimento não tenham sido confirmados.
