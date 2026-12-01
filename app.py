@@ -180,6 +180,32 @@ def _display_analysis_summary(analysis: dict) -> None:
             f"Checklists de ASO avaliados: {analysis.get('exam_checklist_count', 0)} · "
             f"Com alerta ou conferência: {analysis.get('exam_checklist_alert_count', 0)}"
         )
+    alert_items = [
+        item for item in analysis.get("items", [])
+        if (item.get("exam_checklist") or {}).get("state") in {"faltando", "inconclusivo"}
+    ]
+    if alert_items:
+        st.warning(
+            f"POLÍTICA DO CHECKLIST: {len(alert_items)} pacote(s) com exame(s) ausente(s) ou "
+            "correspondência inconclusiva PODERÃO SER MOVIMENTADOS com ressalva, desde que "
+            "identidade, atendimento e associação estejam seguros. O dossiê não será apresentado como completo."
+        )
+        with st.expander("Ver pacotes que serão movimentados com ressalvas", expanded=False):
+            results = analysis.get("results", [])
+            for item in alert_items:
+                row_index = item.get("row_index")
+                row = results[int(row_index)] if row_index is not None and 0 <= int(row_index) < len(results) else {}
+                checklist = item.get("exam_checklist") or {}
+                st.markdown(
+                    f"**{item.get('employee') or row.get('Colaborador') or 'Colaborador não identificado'}** — "
+                    f"{item.get('attendance_type') or row.get('Tipo de atendimento') or 'Atendimento não identificado'} — "
+                    f"{item.get('date') or row.get('Data no nome') or 'Data não identificada'}"
+                )
+                if checklist.get("missing"):
+                    st.write("Exames não localizados: " + "; ".join(checklist.get("missing", [])))
+                if checklist.get("uncertain"):
+                    st.write("Correspondências inconclusivas: " + "; ".join(checklist.get("uncertain", [])))
+                st.caption("A ressalva será registrada no relatório final após a movimentação.")
     if analysis.get("complement_mode"):
         st.caption(
             f"Pendências consultadas: {analysis.get('pending_total', 0)} · "
@@ -323,11 +349,31 @@ def _rows_to_csv(rows: list[dict]) -> bytes:
 
 def _display_downloads(result: dict, archives: dict) -> None:
     st.success("Processamento concluído e arquivos de saída gerados.")
-    cols = st.columns(4)
+    cols = st.columns(5)
     cols[0].metric("PDFs analisados", result.get("total", 0))
     cols[1].metric("Itens movimentados", result.get("moved", 0))
     cols[2].metric("Enviados para conferência", result.get("pending_moved", 0))
     cols[3].metric("Falhas de movimentação", result.get("move_errors", 0))
+    cols[4].metric("Dossiês com ressalvas", result.get("checklist_warning_groups", 0))
+    checklist_alerts = result.get("checklist_alerts", [])
+    if checklist_alerts:
+        st.warning(
+            f"{len(checklist_alerts)} dossiê(s) foram movimentados com ressalvas no checklist. "
+            "A movimentação foi permitida, mas esses prontuários NÃO devem ser considerados completos "
+            "até a conferência dos exames sinalizados."
+        )
+        with st.expander("Detalhes dos dossiês movimentados com ressalvas", expanded=True):
+            for alert in checklist_alerts:
+                st.markdown(
+                    f"**{alert.get('employee') or 'Colaborador não identificado'}** — "
+                    f"{alert.get('attendance_type') or 'Atendimento não identificado'} — "
+                    f"{alert.get('date') or 'Data não identificada'}"
+                )
+                st.caption(alert.get("checklist_status", "Checklist com ressalvas"))
+                if alert.get("missing"):
+                    st.write("Exames não localizados: " + str(alert["missing"]))
+                if alert.get("uncertain"):
+                    st.write("Correspondências inconclusivas: " + str(alert["uncertain"]))
     st.markdown("### Baixar dossiês prontos")
     dossier_archives = archives.get("dossier_archives", [])
     if dossier_archives:
