@@ -30,3 +30,17 @@ A associação manual não acontece automaticamente. O sistema registra operador
 ## Atenção
 
 A Central de Conferência Manual deve ser validada com PDFs fictícios/anonimizados no Streamlit antes de uso operacional com prontuários reais. O Community Cloud usa armazenamento temporário; baixe os ZIPs finais e os pacotes de continuidade ao concluir a sessão.
+
+
+## Atualização 2.1.1 — Validação conservadora do ASO
+
+A cópia independente do ASO agora verifica páginas visualmente vazias antes de aplicar a validação de página única.
+
+- Remove páginas visualmente vazias somente da cópia independente do ASO.
+- Preserva todas as páginas com texto ou conteúdo visual.
+- Mantém o PDF original de origem intacto até a publicação final do pacote.
+- Se restarem zero ou mais de uma página com conteúdo, interrompe a movimentação e solicita conferência manual.
+- Registra no relatório a quantidade de páginas originais, páginas mantidas e páginas em branco removidas.
+- Não altera OCR, classificação, agrupamento UPSEG, checklist de exames, associação de documentos ou tratamento de outros PDFs.
+
+Validação de referência: o ASO do lote de teste do Alisson tinha 2 páginas; a primeira continha o formulário ASO e a segunda estava visualmente vazia. A cópia final esperada mantém somente a página 1, sem modificar o original.
