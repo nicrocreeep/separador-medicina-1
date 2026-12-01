@@ -4,6 +4,7 @@ from modules.manual_review import (
     ATTACHMENT_TYPES,
     _append_unique_csv_value,
     _safe_package_target,
+    _quantity_blocked_upseg_packages,
 )
 
 
@@ -40,6 +41,23 @@ class ManualReviewSafetyTests(unittest.TestCase):
         self.assertTrue(_safe_package_target(item, row))
         row["Resultado"] = "CONFERIR - CPF e nome não foram confirmados"
         self.assertFalse(_safe_package_target(item, row))
+
+    def test_quantity_blocked_upseg_package_is_exposed_for_manual_review(self):
+        item = self._item()
+        item["ready"] = False
+        item["row_index"] = 0
+        item["exam_sources"] = ["/tmp/hemograma.pdf"]
+        row = {"Resultado": "CONFERIR - Não há quantidade suficiente de laudos distintos para montar o prontuário"}
+        result = _quantity_blocked_upseg_packages({"items": [item], "results": [row]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0][1]["employee"], "COLABORADOR TESTE")
+
+    def test_checklist_alert_alone_is_not_a_quantity_blocker(self):
+        item = self._item()
+        item["ready"] = False
+        item["row_index"] = 0
+        row = {"Resultado": "CONFERIR - Exames não localizados no checklist"}
+        self.assertEqual(_quantity_blocked_upseg_packages({"items": [item], "results": [row]}), [])
 
     def test_lombosacral_manual_classification_exists(self):
         self.assertEqual(ATTACHMENT_TYPES["Raio X da coluna lombossacra"], "RX_COLUNA_LOMBO_SACRA")
