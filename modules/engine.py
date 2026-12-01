@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.1.1"
+ENGINE_VERSION = "2.1.2"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -2992,6 +2992,63 @@ def create_upseg_merged_pdf(source_paths: list[Path], temp_path: Path) -> int:
             raise IOError("A validação do prontuário consolidado falhou na contagem de páginas.")
     return expected_pages
 
+
+
+def apply_checklist_movement_result(item: dict, row: dict, base_result: str) -> str:
+    """Registra claramente o estado do checklist sem bloquear uma movimentação segura.
+
+    Esta política não altera identidade, associação, data, tipo de atendimento ou
+    validação estrutural dos PDFs. Ela apenas preserva o alerta do checklist no
+    resultado final depois que o documento foi efetivamente movimentado.
+    """
+    checklist = item.get("exam_checklist") or {}
+    state = str(checklist.get("state") or "sem_checklist")
+    missing = [str(value) for value in checklist.get("missing", []) if str(value).strip()]
+    uncertain = [str(value) for value in checklist.get("uncertain", []) if str(value).strip()]
+
+    row["Política de movimentação do checklist"] = (
+        "ALERTAS DE CHECKLIST NÃO BLOQUEIAM A MOVIMENTAÇÃO; "
+        "IDENTIDADE E ASSOCIAÇÃO SEGURAS CONTINUAM OBRIGATÓRIAS"
+    )
+    row["Exames não localizados no momento da movimentação"] = "; ".join(missing)
+    row["Correspondências inconclusivas no momento da movimentação"] = "; ".join(uncertain)
+
+    if state == "faltando":
+        if missing and uncertain:
+            dossier_status = "MOVIMENTADO COM RESSALVAS — EXAMES NÃO LOCALIZADOS E ITENS INCONCLUSIVOS"
+        else:
+            dossier_status = "MOVIMENTADO COM RESSALVAS — EXAMES NÃO LOCALIZADOS"
+        detail = "; ".join(missing) if missing else "há exame(s) marcado(s) sem correspondência confirmada"
+        if uncertain:
+            detail += "; inconclusivos: " + "; ".join(uncertain)
+        row["Situação do checklist após movimentação"] = "INCOMPLETO — EXAMES NÃO LOCALIZADOS"
+        row["Situação do dossiê"] = "MOVIMENTADO COM RESSALVAS"
+        row["Resultado"] = f"{base_result} — {dossier_status}: {detail}"
+    elif state == "inconclusivo" or uncertain:
+        detail = "; ".join(uncertain) if uncertain else str(checklist.get("summary", "correspondência inconclusiva"))
+        row["Situação do checklist após movimentação"] = "INCONCLUSIVO — CONFERÊNCIA NECESSÁRIA"
+        row["Situação do dossiê"] = "MOVIMENTADO COM RESSALVAS"
+        row["Resultado"] = f"{base_result} — MOVIMENTADO COM RESSALVAS: checklist inconclusivo: {detail}"
+    elif state == "completo":
+        row["Situação do checklist após movimentação"] = "COMPLETO — EXAMES MARCADOS LOCALIZADOS"
+        row["Situação do dossiê"] = "MOVIMENTADO — CHECKLIST COMPLETO"
+        row["Resultado"] = f"{base_result} — CHECKLIST COMPLETO"
+    elif state == "nenhum_marcado":
+        row["Situação do checklist após movimentação"] = "NENHUM EXAME MARCADO NO ASO"
+        row["Situação do dossiê"] = "MOVIMENTADO — SEM EXAMES MARCADOS"
+        row["Resultado"] = f"{base_result} — nenhum exame complementar marcado no ASO"
+    elif state == "sem_lista":
+        row["Situação do checklist após movimentação"] = "NÃO AVALIADO — LISTA NÃO LOCALIZADA"
+        row["Situação do dossiê"] = "MOVIMENTADO — CHECKLIST NÃO DISPONÍVEL"
+        row["Resultado"] = f"{base_result} — checklist não disponível"
+    else:
+        row["Situação do checklist após movimentação"] = "NÃO APLICÁVEL"
+        row["Situação do dossiê"] = "MOVIMENTADO"
+        row["Resultado"] = base_result
+
+    return str(row.get("Situação do dossiê", "MOVIMENTADO"))
+
+
 def execute_upseg_group(item: dict, row: dict, output_root: Path, progress_callback=None) -> dict:
     """Cria PRONTUARIO + ASO final; só apaga PDFs individuais após validar ambos."""
     if fitz is None:
@@ -3057,9 +3114,13 @@ def execute_upseg_group(item: dict, row: dict, output_root: Path, progress_callb
             except Exception as exc:
                 delete_errors.append(f"{original.name}: {exc}")
         if delete_errors:
-            row["Resultado"] = "CONCLUÍDO COM SOBRAS NA ENTRADA — arquivos finais criados; alguns originais não puderam ser removidos: " + " | ".join(delete_errors)
+            base_result = "CONCLUÍDO COM SOBRAS NA ENTRADA — arquivos finais criados; alguns originais não puderam ser removidos: " + " | ".join(delete_errors)
         else:
-            row["Resultado"] = "PACOTE AGRUPADO — PRONTUÁRIO + ASO CRIADOS; ORIGINAIS INDIVIDUAIS REMOVIDOS"
+            base_result = "PACOTE AGRUPADO — PRONTUÁRIO + ASO CRIADOS; ORIGINAIS INDIVIDUAIS REMOVIDOS"
+
+        # Mantém visível o estado do checklist no resultado final; a ressalva
+        # não desfaz nem bloqueia a movimentação quando identidade/associação foram confirmadas.
+        apply_checklist_movement_result(item, row, base_result)
 
         with db_connect() as con:
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -3649,7 +3710,8 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
                     employee_folder, item["doc_type"], item["folder_name"], item["date"]
                 )
                 destination = move_file_verified(source, destination, item.get("sha256"))
-                row["Resultado"] = "MOVIDO PARA DOSSIÊ OFICIAL"
+                base_result = "MOVIDO PARA DOSSIÊ OFICIAL"
+                apply_checklist_movement_result(item, row, base_result)
                 row["Destino final"] = str(destination)
                 moved += 1
                 action = "DOSSIÊ_OFICIAL"
@@ -3726,9 +3788,37 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
             writer.writerows(results)
 
     remaining = len([p for p in ENTRY_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"])
+    checklist_alert_rows = [
+        row for row in results
+        if row.get("Situação do dossiê") == "MOVIMENTADO COM RESSALVAS"
+    ]
+    checklist_missing_groups = sum(
+        1 for row in checklist_alert_rows
+        if "EXAMES NÃO LOCALIZADOS" in str(row.get("Situação do checklist após movimentação", ""))
+    )
+    checklist_inconclusive_groups = sum(
+        1 for row in checklist_alert_rows
+        if "INCONCLUSIVO" in str(row.get("Situação do checklist após movimentação", ""))
+    )
+    checklist_alerts = [
+        {
+            "employee": row.get("Colaborador", ""),
+            "attendance_type": row.get("Tipo de atendimento", ""),
+            "date": row.get("Data no nome", ""),
+            "dossier_status": row.get("Situação do dossiê", ""),
+            "checklist_status": row.get("Situação do checklist após movimentação", ""),
+            "missing": row.get("Exames não localizados no momento da movimentação", ""),
+            "uncertain": row.get("Correspondências inconclusivas no momento da movimentação", ""),
+        }
+        for row in checklist_alert_rows
+    ]
     return {
         "total": analysis.get("total", 0), "moved": moved, "pending_moved": pending_moved,
         "move_errors": move_errors, "new_people": analysis.get("new_people", 0),
+        "checklist_warning_groups": len(checklist_alert_rows),
+        "checklist_missing_groups": checklist_missing_groups,
+        "checklist_inconclusive_groups": checklist_inconclusive_groups,
+        "checklist_alerts": checklist_alerts,
         "aso_copies": aso_copies, "aso_copy_errors": aso_copy_errors,
         "clinic_groups_created": clinic_groups_created,
         "clinic_source_pdfs_removed": clinic_source_pdfs_removed,
