@@ -44,3 +44,18 @@ A cópia independente do ASO agora verifica páginas visualmente vazias antes de
 - Não altera OCR, classificação, agrupamento UPSEG, checklist de exames, associação de documentos ou tratamento de outros PDFs.
 
 Validação de referência: o ASO do lote de teste do Alisson tinha 2 páginas; a primeira continha o formulário ASO e a segunda estava visualmente vazia. A cópia final esperada mantém somente a página 1, sem modificar o original.
+
+
+## Atualização 2.1.2 — Política de checklist com movimentação e ressalva
+
+A partir da versão 2.1.2, exames ausentes ou correspondências inconclusivas no checklist do ASO não bloqueiam a movimentação de um pacote que já tenha passado pelas verificações de identidade, atendimento, associação e integridade dos documentos.
+
+Comportamento:
+- Checklist completo: o relatório identifica o dossiê como movimentado com checklist completo.
+- Exames ausentes: o pacote é movimentado e marcado como **MOVIMENTADO COM RESSALVAS — EXAMES NÃO LOCALIZADOS**.
+- Correspondências inconclusivas: o pacote é movimentado e marcado como **MOVIMENTADO COM RESSALVAS — CHECKLIST INCONCLUSIVO**.
+- Sem lista de exames no ASO: o relatório identifica o checklist como não disponível/não avaliado.
+- A interface exibe avisos na revisão e, após a movimentação, mostra quantos dossiês foram movimentados com ressalvas e quais exames precisam de atenção.
+- O CSV final mantém campos separados para exames ausentes, correspondências inconclusivas, política aplicada e situação final do dossiê.
+
+Importante: esta política **não libera** pacotes com identidade não confirmada, ASO/atendimento não associado, conflito de CPF, divergência de data pendente de aprovação ou falha estrutural de PDF. Ela altera apenas o tratamento dos alertas do checklist depois que os demais critérios de segurança foram satisfeitos.
