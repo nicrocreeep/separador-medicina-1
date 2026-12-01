@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.1.3"
+ENGINE_VERSION = "2.2.0"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -3651,6 +3651,18 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
     results = analysis.get("results", [])
     total = max(1, len(items))
 
+    unresolved = [
+        item for item in items
+        if not item.get("ready")
+        and item.get("manual_attached_to") is None
+        and not item.get("manual_excluded")
+    ]
+    if unresolved:
+        raise RuntimeError(
+            f"Existem {len(unresolved)} item(ns) sem decisão na Central de Conferência. "
+            "Associe, confirme manualmente ou exclua cada item antes da movimentação."
+        )
+
     with db_connect() as con:
         con.execute("""CREATE TABLE IF NOT EXISTS movement_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3664,7 +3676,31 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
     clinic_groups_created = 0
     clinic_source_pdfs_removed = 0
     clinic_duplicates_skipped = 0
+    manual_excluded = 0
     for idx, item in enumerate(items, start=1):
+        row = results[item["row_index"]]
+
+        # Excluir retira apenas a cópia enviada nesta sessão do lote.
+        # O original que permanece no computador do usuário não é afetado.
+        if item.get("manual_excluded"):
+            raw_paths = item.get("manual_excluded_files") or item.get("source_files", [])
+            if not raw_paths and item.get("source"):
+                raw_paths = [item["source"]]
+            for raw_path in set(str(value) for value in raw_paths):
+                path = Path(raw_path).resolve()
+                allowed_roots = [ENTRY_DIR.resolve(), PENDING_DIR.resolve()]
+                if any(path == root or root in path.parents for root in allowed_roots):
+                    path.unlink(missing_ok=True)
+            row["Resultado"] = "EXCLUÍDO MANUALMENTE DO LOTE — arquivo não incluído nos dossiês"
+            row["Destino final"] = "Excluído na Central de Conferência"
+            manual_excluded += 1
+            if progress_callback:
+                progress_callback(
+                    0.65 + (idx / total) * 0.35,
+                    f"Item excluído manualmente — {item.get('display_name') or row.get('Arquivo original', 'PDF')}",
+                )
+            continue
+
         # Um PDF anexado manualmente já será incorporado ao pacote de destino.
         # Não o mova novamente como item isolado nem o envie para pendências.
         if item.get("manual_attached_to") is not None:
@@ -3672,7 +3708,6 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
                 progress_callback(0.65 + (idx / total) * 0.35,
                                   f"Documento anexado manualmente — {item.get('manual_attachment_note', {}).get('filename', 'PDF')}")
             continue
-        row = results[item["row_index"]]
         if item.get("is_upseg_group"):
             try:
                 if item["ready"]:
@@ -3815,6 +3850,7 @@ def execute_movement_plan(analysis: dict, progress_callback=None) -> dict:
     return {
         "total": analysis.get("total", 0), "moved": moved, "pending_moved": pending_moved,
         "move_errors": move_errors, "new_people": analysis.get("new_people", 0),
+        "manual_excluded": manual_excluded,
         "checklist_warning_groups": len(checklist_alert_rows),
         "checklist_missing_groups": checklist_missing_groups,
         "checklist_inconclusive_groups": checklist_inconclusive_groups,
