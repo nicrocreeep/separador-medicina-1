@@ -1,0 +1,26 @@
+# Atualização 2.2.0
+
+A atualização foi aplicada diretamente à branch main.
+
+Arquivos alterados:
+- app.py
+- modules/manual_review.py
+- modules/engine.py
+- modules/web_utils.py
+- tests/test_manual_review.py
+- README.md
+
+Arquivo novo:
+- CHANGELOG_2.2.0.md
+
+Após o deploy, confira se o cabeçalho mostra Organizador Medicina Web 2.2.0.
+
+Teste recomendado com lote pequeno de documentos fictícios:
+1. Um PDF não associado deve aparecer com pré-visualização.
+2. Deve ser possível anexá-lo a um pacote ou excluí-lo do lote.
+3. Um pacote UPSEG bloqueado apenas pela quantidade de laudos deve permitir visualização e confirmação manual.
+4. Não deve aparecer a seção de reclassificação de PDFs já incluídos em pacotes.
+5. Não deve haver campo de nome de conferente.
+6. Não deve ser gerado ZIP separado de pendências/continuidade.
+7. O botão final deve permanecer bloqueado enquanto houver itens sem decisão.
+8. Depois da confirmação final, a Central deve desaparecer e mostrar somente downloads/relatório.
