@@ -357,6 +357,25 @@ def classify_package_pdf(
     _update_analysis_counts(analysis)
 
 
+
+
+def _quantity_blocked_upseg_packages(analysis: dict) -> list[tuple[int, dict, dict]]:
+    """Lista pacotes UPSEG bloqueados pela quantidade mínima de laudos distintos."""
+    blocked = []
+    results = analysis.get("results", [])
+    for index, item in enumerate(analysis.get("items", [])):
+        if not item.get("is_upseg_group") or not item.get("aso_source") or item.get("ready"):
+            continue
+        row_index = item.get("row_index")
+        if row_index is None or not (0 <= int(row_index) < len(results)):
+            continue
+        row = results[int(row_index)]
+        reason = str(row.get("Resultado", "")).casefold()
+        if "quantidade suficiente de laudos distintos" in reason:
+            blocked.append((index, item, row))
+    return blocked
+
+
 def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
     pending = _pending_documents(analysis, engine)
     targets = _package_targets(analysis)
@@ -364,6 +383,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
         (index, item, row) for index, item, row in targets
         if item.get("exam_sources")
     ]
+    quantity_blocked = _quantity_blocked_upseg_packages(analysis)
 
     st.divider()
     st.subheader("Central de Conferência Manual")
@@ -432,8 +452,51 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
     else:
         st.success("Não há PDFs isolados disponíveis para associação manual neste lote.")
 
+    if quantity_blocked:
+        st.markdown("#### 2. Revisar pacote UPSEG bloqueado por quantidade de laudos")
+        st.info(
+            "Estes pacotes foram identificados e preservados, mas não podem ser montados ainda: "
+            "o sistema encontrou menos de dois laudos distintos. Este bloqueio é diferente do checklist de exames."
+        )
+        for package_index, package_item, package_row in quantity_blocked:
+            exam_sources = list(package_item.get("exam_sources", []))
+            source_files = list(package_item.get("source_files", []))
+            with st.expander(
+                f"{package_item.get('employee') or 'Colaborador'} — "
+                f"{package_item.get('attendance_type') or 'Atendimento'} — "
+                f"{package_item.get('date') or 'Data'}",
+                expanded=False,
+            ):
+                st.warning(
+                    f"Laudos distintos identificados: {len(exam_sources)}. "
+                    "Mínimo exigido atualmente: 2. O pacote permanecerá em PENDENTES_CONFERENCIA."
+                )
+                st.caption(str(package_row.get("Resultado") or "Quantidade insuficiente de laudos distintos."))
+                preview_paths = []
+                for raw_path in source_files:
+                    try:
+                        preview_paths.append(_safe_pdf_path(str(raw_path), engine))
+                    except Exception:
+                        continue
+                if preview_paths:
+                    path_options = [str(path) for path in preview_paths]
+                    selected_path = st.selectbox(
+                        "Visualizar documento original deste pacote",
+                        options=path_options,
+                        format_func=lambda value: Path(value).name,
+                        key=f"manual_blocked_source_{run_id}_{package_index}",
+                    )
+                    _render_pdf_preview(st, engine, Path(selected_path), f"{run_id}_blocked_{package_index}")
+                else:
+                    st.warning("Os PDFs originais deste pacote não estão disponíveis para pré-visualização nesta sessão.")
+                st.caption(
+                    "A visualização não libera o pacote automaticamente. Para montar o prontuário, "
+                    "é necessário localizar outro laudo distinto ou realizar uma conferência específica "
+                    "que comprove que o material contém laudos separados."
+                )
+
     if packages_with_sources:
-        st.markdown("#### 2. Corrigir a classificação de um PDF que já está dentro do pacote")
+        st.markdown("#### 3. Corrigir a classificação de um PDF que já está dentro do pacote")
         package_indices = [entry[0] for entry in packages_with_sources]
         package_labels = {
             entry[0]: f"{entry[1].get('employee')} — {entry[1].get('attendance_type')} — {entry[1].get('date')}"
