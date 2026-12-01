@@ -2921,6 +2921,7 @@ def create_single_page_aso_copy(source_path: Path, target_path: Path) -> dict:
     with fitz.open(source_path) as source:
         if source.is_encrypted or len(source) == 0:
             raise IOError("O ASO original está protegido ou não contém páginas.")
+        original_page_count = len(source)
 
         kept_indexes = [
             index for index, page in enumerate(source)
@@ -2961,7 +2962,7 @@ def create_single_page_aso_copy(source_path: Path, target_path: Path) -> dict:
                 cleaned.save(target_path, garbage=4, deflate=True)
 
     return {
-        "original_pages": len(source),
+        "original_pages": original_page_count,
         "kept_pages": len(kept_indexes),
         "blank_pages_removed": blank_count,
         "kept_page_numbers": [index + 1 for index in kept_indexes],
