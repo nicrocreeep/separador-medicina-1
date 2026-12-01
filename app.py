@@ -251,7 +251,7 @@ def _render_date_review_controls(analysis: dict) -> None:
     st.warning(
         "O sistema encontrou laudos com diferença exata de 1 dia em relação ao ASO. "
         "A associação só será liberada se você confirmar manualmente cada divergência. "
-        "Sem confirmação, os arquivos permanecerão em PENDENTES_CONFERENCIA."
+        "Sem confirmação, o item continua na Central e não será movimentado."
     )
     approvals: dict[int, bool] = {}
     for item_index, item in review_items:
