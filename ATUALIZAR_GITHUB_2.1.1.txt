@@ -1,0 +1,21 @@
+# Atualização 2.1.1
+
+A versão 2.1.1 foi integrada diretamente à branch main do repositório.
+
+Arquivo principal atualizado:
+- modules/engine.py
+
+Teste adicionado:
+- tests/test_aso_blank_page.py
+
+Documentação:
+- README.md
+- CHANGELOG_2.1.1.md
+
+O Streamlit deverá detectar o commit e reiniciar. Confira se o cabeçalho mostra Organizador Medicina Web 2.1.1.
+
+Antes de usar documentos reais, valide:
+1. ASO de uma página: deve ser copiado sem alteração.
+2. ASO com uma página preenchida e uma página vazia: a cópia deve manter somente a página com conteúdo.
+3. ASO com duas páginas preenchidas: deve continuar bloqueado para conferência manual.
+4. O prontuário consolidado deve continuar contendo todos os PDFs de origem.
