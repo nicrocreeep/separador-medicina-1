@@ -182,7 +182,13 @@ def _display_analysis_summary(analysis: dict) -> None:
         )
     alert_items = [
         item for item in analysis.get("items", [])
-        if (item.get("exam_checklist") or {}).get("state") in {"faltando", "inconclusivo"}
+        if item.get("ready")
+        and (item.get("exam_checklist") or {}).get("state") in {"faltando", "inconclusivo"}
+    ]
+    blocked_alert_items = [
+        item for item in analysis.get("items", [])
+        if not item.get("ready")
+        and (item.get("exam_checklist") or {}).get("state") in {"faltando", "inconclusivo"}
     ]
     if alert_items:
         st.warning(
@@ -205,7 +211,22 @@ def _display_analysis_summary(analysis: dict) -> None:
                     st.write("Exames não localizados: " + "; ".join(checklist.get("missing", [])))
                 if checklist.get("uncertain"):
                     st.write("Correspondências inconclusivas: " + "; ".join(checklist.get("uncertain", [])))
-                st.caption("A ressalva será registrada no relatório final após a movimentação.")
+                st.caption("A movimentação será permitida, mas o prontuário ficará marcado como COM RESSALVAS.")
+    if blocked_alert_items:
+        with st.expander(
+            f"Pacotes com alerta de checklist que continuam bloqueados por outro motivo ({len(blocked_alert_items)})",
+            expanded=True,
+        ):
+            results = analysis.get("results", [])
+            for item in blocked_alert_items:
+                row_index = item.get("row_index")
+                row = results[int(row_index)] if row_index is not None and 0 <= int(row_index) < len(results) else {}
+                st.markdown(
+                    f"**{item.get('employee') or row.get('Colaborador') or 'Colaborador não identificado'}** — "
+                    f"{item.get('attendance_type') or row.get('Tipo de atendimento') or 'Atendimento não identificado'}"
+                )
+                st.write("Bloqueio real: " + str(row.get("Resultado") or "conferência estrutural necessária"))
+                st.caption("O alerta do checklist não é o motivo do bloqueio; resolva a pendência estrutural indicada.")
     if analysis.get("complement_mode"):
         st.caption(
             f"Pendências consultadas: {analysis.get('pending_total', 0)} · "
