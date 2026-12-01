@@ -59,3 +59,13 @@ Comportamento:
 - O CSV final mantém campos separados para exames ausentes, correspondências inconclusivas, política aplicada e situação final do dossiê.
 
 Importante: esta política **não libera** pacotes com identidade não confirmada, ASO/atendimento não associado, conflito de CPF, divergência de data pendente de aprovação ou falha estrutural de PDF. Ela altera apenas o tratamento dos alertas do checklist depois que os demais critérios de segurança foram satisfeitos.
+
+
+## Atualização 2.1.3 — Conferência de pacotes UPSEG bloqueados
+
+- A Central de Conferência agora identifica e lista pacotes UPSEG bloqueados exclusivamente pela quantidade mínima de laudos distintos.
+- A pessoa pode visualizar o ASO e os PDFs originais do pacote na própria tela, antes da confirmação geral.
+- A tela informa quantos laudos distintos foram encontrados e que o mínimo atual é dois.
+- A visualização não libera o pacote automaticamente: não reduzimos a regra estrutural de segurança.
+- Alertas de checklist são apresentados separadamente de bloqueios estruturais. Somente pacotes efetivamente prontos aparecem como movimentáveis com ressalvas.
+- A política de checklist permite movimentar pacotes com exames faltantes/inconclusivos quando identidade, atendimento, data e associação estão seguros; o relatório marca o dossiê como **MOVIMENTADO COM RESSALVAS** e lista os exames não localizados.
