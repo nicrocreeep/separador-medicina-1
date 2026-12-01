@@ -1,0 +1,22 @@
+# Teste rápido — checklist com ressalvas (2.1.3)
+
+1. Abra o Organizador Medicina Web e confirme o cabeçalho 2.1.3.
+2. Use um lote pequeno de PDFs autorizados para teste.
+3. Escolha um pacote que tenha identidade e associação confirmadas, mas que apresente exame ausente ou correspondência inconclusiva no checklist.
+4. Na revisão, confirme que o pacote aparece em "Ver pacotes que serão movimentados com ressalvas".
+5. Confirme e gere os ZIPs.
+6. Na tela final, confira a métrica "Dossiês com ressalvas" e abra "Detalhes dos dossiês movimentados com ressalvas".
+7. Baixe o CSV final. Confira:
+   - Situação do dossiê
+   - Situação do checklist após movimentação
+   - Exames não localizados no momento da movimentação
+   - Correspondências inconclusivas no momento da movimentação
+   - Política de movimentação do checklist
+
+Resultado esperado:
+- Checklist completo: movimentado — checklist completo.
+- Exames ausentes: movimentado com ressalvas — exames não localizados.
+- Correspondência inconclusiva: movimentado com ressalvas — checklist inconclusivo.
+- Identidade/atendimento/associação inseguros ou outro bloqueio estrutural: continua em conferência; o alerta do checklist não libera o pacote.
+
+Faça o primeiro teste com poucos documentos e confira o CSV antes de usar os resultados na rotina oficial.
