@@ -491,8 +491,8 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                     st.warning("Os PDFs originais deste pacote não estão disponíveis para pré-visualização nesta sessão.")
                 st.caption(
                     "A visualização não libera o pacote automaticamente. Para montar o prontuário, "
-                    "é necessário localizar outro laudo distinto ou realizar uma conferência específica "
-                    "que comprove que o material contém laudos separados."
+                    "é necessário localizar outro laudo distinto. Se um único PDF contiver mais de um laudo, "
+                    "a confirmação manual específica desse cenário ainda não está disponível nesta versão."
                 )
 
     if packages_with_sources:
