@@ -285,55 +285,46 @@ def _create_split_zip_archives(file_pairs: list[tuple[Path, str]], output_dir: P
 
 
 def build_output_archives(workspace: Path, operation: str = "PROCESSAMENTO") -> dict:
-    """Create downloadable dossier parts and a continuity archive for future ASO completion."""
+    """Create only the final dossier ZIP; no separate pending/continuity ZIP is produced."""
     output_dir = workspace / "DOWNLOADS"
     output_dir.mkdir(parents=True, exist_ok=True)
     dossier_pairs: list[tuple[Path, str]] = []
-    for folder in _all_files(engine.DOSSIER_DIR):
-        rel = folder.relative_to(engine.DOSSIER_DIR).as_posix()
-        dossier_pairs.append((folder, rel))
-    for folder in _all_files(engine.REPORT_DIR):
-        rel = folder.relative_to(engine.REPORT_DIR).as_posix()
-        dossier_pairs.append((folder, f"RELATORIOS/{rel}"))
-    for folder in _all_files(engine.ENTRY_DIR):
-        rel = folder.relative_to(engine.ENTRY_DIR).as_posix()
-        dossier_pairs.append((folder, f"ARQUIVOS_NAO_MOVIMENTADOS/{rel}"))
+
+    for file_path in _all_files(engine.DOSSIER_DIR):
+        rel = file_path.relative_to(engine.DOSSIER_DIR).as_posix()
+        dossier_pairs.append((file_path, rel))
+
+    for file_path in _all_files(engine.REPORT_DIR):
+        rel = file_path.relative_to(engine.REPORT_DIR).as_posix()
+        dossier_pairs.append((file_path, f"RELATORIOS/{rel}"))
+
+    # Qualquer arquivo que não pôde ser movimentado por erro técnico é preservado
+    # dentro do ZIP principal, nunca em um ZIP separado de pendências.
+    for file_path in _all_files(engine.ENTRY_DIR):
+        rel = file_path.relative_to(engine.ENTRY_DIR).as_posix()
+        dossier_pairs.append((file_path, f"ARQUIVOS_NAO_MOVIMENTADOS/{rel}"))
+
+    for file_path in _all_files(engine.PENDING_DIR):
+        rel = file_path.relative_to(engine.PENDING_DIR).as_posix()
+        dossier_pairs.append((file_path, f"ARQUIVOS_NAO_MOVIMENTADOS/PENDENTES_CONFERENCIA/{rel}"))
 
     summary = {
-        "application": "Organizador Medicina Web 2.0",
+        "application": "Organizador Medicina Web 2.2.0",
         "operation": operation,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "warning": "Pacote de dados médicos confidenciais. Armazene somente em local autorizado.",
+        "pending_archive": False,
     }
     summary_path = output_dir / "manifesto_dossies.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     dossier_pairs.append((summary_path, "CONTROLE/manifesto_dossies.json"))
-    dossier_archives = _create_split_zip_archives(dossier_pairs, output_dir, "DOSSIES_PRONTOS")
 
-    continuity_pairs: list[tuple[Path, str]] = []
-    for path in _all_files(engine.PENDING_DIR):
-        rel = path.relative_to(engine.PENDING_DIR).as_posix()
-        continuity_pairs.append((path, f"PENDENTES_CONFERENCIA/{rel}"))
-    for path in _all_files(engine.ENTRY_DIR):
-        rel = path.relative_to(engine.ENTRY_DIR).as_posix()
-        continuity_pairs.append((path, f"ASOS_NAO_ASSOCIADOS/{rel}"))
-    index_path = output_dir / "indice_pendencias.json"
-    index_path.write_bytes(export_pending_index())
-    continuity_pairs.append((index_path, "CONTROLE/indice_pendencias.json"))
-    continuity_manifest = output_dir / "manifesto_continuidade.json"
-    continuity_manifest.write_text(json.dumps({
-        "application": "Organizador Medicina Web 2.0",
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "pending_pdf_count": len([p for p in _all_files(engine.PENDING_DIR) if p.suffix.lower() == ".pdf"]),
-        "unassociated_aso_count": len([p for p in _all_files(engine.ENTRY_DIR) if p.suffix.lower() == ".pdf"]),
-        "instruction": "Na próxima complementação, envie este ZIP, a planilha Benner atualizada e os novos ASOs.",
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    continuity_pairs.append((continuity_manifest, "CONTROLE/manifesto_continuidade.json"))
-    continuity_archives = _create_split_zip_archives(continuity_pairs, output_dir, "CONTINUIDADE_PENDENCIAS")
+    dossier_archives = _create_split_zip_archives(
+        dossier_pairs, output_dir, "DOSSIES_PRONTOS"
+    )
 
     return {
         "dossier_archives": dossier_archives,
-        "continuity_archives": continuity_archives,
         "dossier_files": len(dossier_pairs),
         "pending_files": len([p for p in _all_files(engine.PENDING_DIR) if p.suffix.lower() == ".pdf"]),
         "unassociated_asos": len([p for p in _all_files(engine.ENTRY_DIR) if p.suffix.lower() == ".pdf"]),
