@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.1.0"
+ENGINE_VERSION = "2.1.1"
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -2879,6 +2879,95 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
     )
 
 
+
+def _page_is_visually_blank_for_aso(page) -> bool:
+    """Retorna True somente quando a página não tem texto e quase nenhum pixel não branco.
+
+    A verificação é usada exclusivamente para limpar a cópia independente do ASO.
+    Em caso de dúvida ou erro de renderização, a página é preservada.
+    """
+    try:
+        if str(page.get_text("text") or "").strip():
+            return False
+        if fitz is None:
+            return False
+        pix = page.get_pixmap(
+            matrix=fitz.Matrix(0.75, 0.75),
+            colorspace=fitz.csGRAY,
+            alpha=False,
+        )
+        samples = pix.samples
+        if not samples:
+            return False
+        # Margem conservadora para ruído de digitalização: até 8 pixels escuros
+        # (ou 0,001% da página) ainda pode ser uma folha vazia.
+        dark_pixels = sum(1 for value in samples if value < 245)
+        blank_limit = max(8, int(len(samples) * 0.00001))
+        return dark_pixels <= blank_limit
+    except Exception:
+        # Falha de leitura nunca deve apagar uma página: preserva por segurança.
+        return False
+
+
+def create_single_page_aso_copy(source_path: Path, target_path: Path) -> dict:
+    """Gera uma cópia de ASO de uma página, removendo somente páginas visualmente vazias.
+
+    O PDF original não é alterado. Se restarem zero ou mais de uma página com conteúdo,
+    a função falha e mantém a validação conservadora já existente.
+    """
+    if fitz is None:
+        raise RuntimeError("PyMuPDF não está disponível para validar o ASO.")
+
+    with fitz.open(source_path) as source:
+        if source.is_encrypted or len(source) == 0:
+            raise IOError("O ASO original está protegido ou não contém páginas.")
+
+        kept_indexes = [
+            index for index, page in enumerate(source)
+            if not _page_is_visually_blank_for_aso(page)
+        ]
+        blank_count = len(source) - len(kept_indexes)
+
+        if len(kept_indexes) != 1:
+            raise IOError(
+                f"O ASO possui {len(kept_indexes)} página(s) com conteúdo após a verificação "
+                f"de páginas vazias. Nenhuma página foi descartada do original; "
+                "é necessária conferência manual."
+            )
+
+        if len(source) == 1 and kept_indexes == [0]:
+            # Mantém byte a byte o PDF normal de uma página.
+            shutil.copy2(source_path, target_path)
+        else:
+            # Recria somente a cópia independente com a página válida.
+            # O original utilizado no prontuário permanece intacto.
+            with fitz.open() as cleaned:
+                cleaned.insert_pdf(
+                    source,
+                    from_page=kept_indexes[0],
+                    to_page=kept_indexes[0],
+                )
+                metadata = source.metadata or {}
+                safe_metadata = {
+                    key: metadata[key]
+                    for key in (
+                        "title", "author", "subject", "keywords",
+                        "creator", "producer", "creationDate", "modDate",
+                    )
+                    if metadata.get(key)
+                }
+                if safe_metadata:
+                    cleaned.set_metadata(safe_metadata)
+                cleaned.save(target_path, garbage=4, deflate=True)
+
+    return {
+        "original_pages": len(source),
+        "kept_pages": len(kept_indexes),
+        "blank_pages_removed": blank_count,
+        "kept_page_numbers": [index + 1 for index in kept_indexes],
+    }
+
+
 def create_upseg_merged_pdf(source_paths: list[Path], temp_path: Path) -> int:
     """Monta o prontuário único mantendo todas as páginas e PDFs multi-exame."""
     if fitz is None:
@@ -2928,10 +3017,21 @@ def execute_upseg_group(item: dict, row: dict, output_root: Path, progress_callb
         if progress_callback:
             progress_callback(0.72, f"Montando prontuário único de {employee}...")
         expected_pages = create_upseg_merged_pdf(exam_sources, temp_prontuario)
-        shutil.copy2(aso_source, temp_aso)
+        aso_copy_info = create_single_page_aso_copy(aso_source, temp_aso)
         with fitz.open(temp_aso) as aso_check:
             if len(aso_check) != 1 or aso_check.is_encrypted:
-                raise IOError("O ASO separado não passou na validação de uma página.")
+                raise IOError("A cópia final do ASO não passou na validação de uma página.")
+        row["Páginas originais do ASO"] = aso_copy_info["original_pages"]
+        row["Páginas válidas mantidas no ASO"] = aso_copy_info["kept_pages"]
+        row["Páginas em branco removidas da cópia do ASO"] = aso_copy_info["blank_pages_removed"]
+        row["Páginas mantidas do ASO"] = ", ".join(str(value) for value in aso_copy_info["kept_page_numbers"])
+        if aso_copy_info["blank_pages_removed"]:
+            row["Observação sobre ASO"] = (
+                f'{aso_copy_info["blank_pages_removed"]} página(s) visualmente vazia(s) removida(s) '
+                "somente da cópia independente; original preservado no processamento."
+            )
+        else:
+            row["Observação sobre ASO"] = "Nenhuma página vazia removida; cópia independente preservada."
         if file_sha256(temp_prontuario) == file_sha256(temp_aso):
             raise IOError("O prontuário consolidado e o ASO ficaram idênticos; operação cancelada.")
 
