@@ -17,7 +17,7 @@ A associação manual não acontece automaticamente. O sistema registra operador
 
 - `app.py`: integração da central na revisão.
 - `modules/engine.py`: versão 2.1.0 e prevenção de movimentação duplicada dos PDFs anexados.
-- `modules/manual_review.py`: visualização, associação e classificação manual.
+- `modules/manual_review.py`: Central de Conferência para visualizar, anexar ou excluir documentos.
 
 ## Regras de segurança
 
@@ -29,7 +29,7 @@ A associação manual não acontece automaticamente. O sistema registra operador
 
 ## Atenção
 
-A Central de Conferência Manual deve ser validada com PDFs fictícios/anonimizados no Streamlit antes de uso operacional com prontuários reais. O Community Cloud usa armazenamento temporário; baixe os ZIPs finais e os pacotes de continuidade ao concluir a sessão.
+A Central de Conferência deve ser validada com PDFs fictícios/anonimizados antes do uso operacional. O Community Cloud usa armazenamento temporário; baixe o ZIP dos dossiês e o relatório ao concluir a sessão.
 
 
 ## Atualização 2.1.1 — Validação conservadora do ASO
