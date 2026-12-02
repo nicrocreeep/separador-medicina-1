@@ -53,6 +53,101 @@ def _item_pdf_path(item: dict, engine) -> Path:
     raise FileNotFoundError("O item não contém referência ao PDF original.")
 
 
+def _restore_single_pdf_from_upload(st, item: dict, item_index: int, engine, run_id: str) -> Path | None:
+    """Restaura um PDF individual perdido no diretório temporário, validando nome e SHA-256."""
+    source_files = [str(value) for value in (item.get("source_files") or []) if value]
+    raw_source = str(item.get("source") or (source_files[0] if len(source_files) == 1 else ""))
+    expected_name = Path(raw_source).name if raw_source else ""
+    expected_hash = str(item.get("sha256") or "").strip().lower()
+
+    if not raw_source or not expected_name or len(source_files) > 1:
+        st.warning(
+            "Este item reúne mais de um PDF ou não possui uma referência individual. "
+            "A recuperação automática por reenvio ainda não pode validar esse conjunto."
+        )
+        return None
+    if len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+        st.error(
+            "Não existe uma impressão digital SHA-256 individual válida para este item. "
+            "Por segurança, não vou aceitar um PDF sem conseguir confirmar que é exatamente o analisado."
+        )
+        return None
+
+    st.caption(
+        f"Reenvie o PDF original: **{expected_name}**. "
+        "O arquivo só será aceito se o nome e o conteúdo forem idênticos ao PDF analisado."
+    )
+    uploaded = st.file_uploader(
+        "Reenviar PDF original para conferência",
+        type=["pdf"],
+        key=f"manual_recover_upload_{run_id}_{item_index}",
+    )
+    if uploaded is None:
+        return None
+
+    uploaded_name = str(uploaded.name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if uploaded_name.casefold() != expected_name.casefold():
+        st.error(
+            f"Nome diferente do esperado. Envie exatamente **{expected_name}**; "
+            f"o arquivo recebido foi **{uploaded_name or 'sem nome'}**."
+        )
+        return None
+
+    data = uploaded.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_hash:
+        st.error(
+            "O conteúdo deste PDF não corresponde ao arquivo que foi analisado neste lote "
+            "(SHA-256 diferente). Nenhuma substituição foi feita."
+        )
+        return None
+    if not data.startswith(b"%PDF"):
+        st.error("O arquivo enviado não possui uma assinatura PDF válida.")
+        return None
+
+    entry_root = Path(engine.ENTRY_DIR).resolve()
+    recovery_root = (entry_root / "_RECUPERADOS").resolve()
+    if entry_root not in recovery_root.parents:
+        raise ValueError("Diretório de recuperação fora da pasta de entrada.")
+    recovery_root.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(expected_name).name
+    destination = recovery_root / f"{digest[:16]}_{safe_name}"
+    if destination.exists():
+        if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
+            raise FileExistsError("Já existe um arquivo de recuperação com conteúdo diferente.")
+    else:
+        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        try:
+            with temporary.open("xb") as handle:
+                handle.write(data)
+            temporary.replace(destination)
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    old_paths = {raw_source, *source_files}
+    item["source"] = str(destination)
+    if source_files:
+        item["source_files"] = [
+            str(destination) if value in old_paths else value
+            for value in source_files
+        ]
+    else:
+        item["source_files"] = [str(destination)]
+    for key in ("exam_sources", "duplicate_sources"):
+        values = item.get(key)
+        if isinstance(values, list):
+            item[key] = [
+                str(destination) if str(value) in old_paths else value
+                for value in values
+            ]
+    item["recovered_upload_sha256"] = digest
+    item["recovered_upload_at"] = __import__("datetime").datetime.now().isoformat(timespec="seconds")
+    return destination
+
+
 def _date_outside_aso_window(document_date: str, aso_date: str, engine) -> int | None:
     """Retorna o desvio em dias quando o exame está fora da janela de 3 dias."""
     if not document_date or not aso_date:
@@ -1193,6 +1288,18 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 except Exception as exc:
                     st.error(str(exc))
                     st.caption("A decisão permanece bloqueada para não permitir movimentação sem conferir o documento original.")
+                    try:
+                        restored_path = _restore_single_pdf_from_upload(
+                            st, item, item_index, engine, run_id
+                        )
+                        if restored_path is not None:
+                            st.success(
+                                "PDF recuperado e validado com o arquivo analisado. "
+                                "A Central vai reabrir este item com as opções normais de conferência."
+                            )
+                            st.rerun()
+                    except Exception as recovery_exc:
+                        st.error(f"Não foi possível recuperar o PDF: {recovery_exc}")
 
     if remaining == 0:
         st.success("Nenhum documento precisa de decisão manual neste lote.")
