@@ -30,8 +30,8 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.3.0"
-ASO_EXAM_DATE_WINDOW_DAYS = 5
+ENGINE_VERSION = "2.3.1"
+ASO_EXAM_DATE_WINDOW_DAYS = 3
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -2538,7 +2538,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             if doc_attendance and anchor_attendance and doc_attendance != anchor_attendance:
                 continue
 
-            # Janela de associação do mesmo atendimento: até 5 dias antes/depois do ASO.
+            # Janela de associação do mesmo atendimento: até 3 dias antes/depois do ASO.
             # A associação automática exige nome exato, mesmo atendimento e CPF ou nascimento
             # corroborado. Quando falta a confirmação forte de identidade, o documento vira
             # candidato de conferência manual, sem ser associado silenciosamente.
@@ -2733,7 +2733,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         required_date_review = bool(date_review_candidates)
         if required_date_review:
             errors.append(
-                f"{len(date_review_candidates)} laudo(s) com diferença de até 5 dias exigem confirmação manual da associação"
+                f"{len(date_review_candidates)} laudo(s) com diferença de até 3 dias exigem confirmação manual da associação"
             )
         non_quantity_base_errors = [
             error for error in base_errors
@@ -2806,14 +2806,14 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "Divergências de data para conferência": date_review_text,
             "Status da associação por data": (
                 "AGUARDANDO CONFIRMAÇÃO MANUAL" if required_date_review else
-                "ASSOCIADO AUTOMATICAMENTE — JANELA DE ATÉ 5 DIAS" if date_window_matches else
+                "ASSOCIADO AUTOMATICAMENTE — JANELA DE ATÉ 3 DIAS" if date_window_matches else
                 "DATA COMPATÍVEL"
             ),
             "Status da conferência de exames": checklist_status_text,
             "Duplicados não incluídos": len(duplicate_paths) + len(duplicate_aso_paths),
             "Arquivos duplicados": " | ".join(path.name for path in (duplicate_paths + duplicate_aso_paths)),
             "ASOs duplicados idênticos consolidados": len(duplicate_aso_paths),
-            "Exames associados dentro da janela de 5 dias": " | ".join(
+            "Exames associados dentro da janela de 3 dias": " | ".join(
                 f"{entry['filename']}: {entry['exam_date']} ({entry['delta_days']:+d} dia(s) do ASO)"
                 for entry in date_window_matches
             ),
@@ -2909,7 +2909,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
     return items, consumed, ready_count, review_count, new_people, results, content_cache, document_info
 
 def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> None:
-    """Aplica confirmações explícitas para exames até cinco dias do ASO quando falta evidência forte de identidade."""
+    """Aplica confirmações explícitas para exames até três dias do ASO quando falta evidência forte de identidade."""
     items = analysis.get("items", [])
     results = analysis.get("results", [])
     for item_index, item in enumerate(items):
@@ -2930,9 +2930,9 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
         can_be_ready = bool(item.get("can_be_ready_after_date_review"))
         if approved and can_be_ready and not non_quantity_base_errors:
             item["date_review_required"] = False
-            row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de até 5 dias"
+            row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de até 3 dias"
             previous_uncertain = row.get("Correspondências para conferência", "")
-            approval_note = "Associação do(s) laudo(s) com diferença de até 5 dias confirmada manualmente pelo usuário."
+            approval_note = "Associação do(s) laudo(s) com diferença de até 3 dias confirmada manualmente pelo usuário."
             row["Correspondências para conferência"] = "; ".join(
                 value for value in (previous_uncertain, approval_note) if value
             )
@@ -2958,7 +2958,7 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
                 reason = "A data foi confirmada, mas existem outros bloqueios: " + "; ".join(base_errors)
                 row["Resultado"] = "CONFERIR — " + reason
             else:
-                row["Resultado"] = "CONFERIR — associação com diferença de até 5 dias aguardando confirmação manual"
+                row["Resultado"] = "CONFERIR — associação com diferença de até 3 dias aguardando confirmação manual"
             row["Status da associação por data"] = "AGUARDANDO CONFIRMAÇÃO MANUAL"
             row["Destino final"] = "PENDENTES_CONFERENCIA"
 
