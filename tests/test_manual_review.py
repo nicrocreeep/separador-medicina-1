@@ -156,6 +156,85 @@ class ManualReviewSafetyTests(unittest.TestCase):
             self.assertIn(str(exam.resolve()), target_item["source_files"])
             self.assertEqual(target_item["source_count"], 2)
 
+    def test_manual_attachment_outside_three_day_window_requires_confirmation_and_is_reported(self):
+        import hashlib
+
+        class FakePdf:
+            is_encrypted = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def __len__(self):
+                return 1
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / "ENTRADAS"
+            pending = root / "PENDENTES"
+            entry.mkdir()
+            pending.mkdir()
+            aso = entry / "aso.pdf"
+            exam = entry / "laudo_retorno_clinica.pdf"
+            aso.write_bytes(b"%PDF-aso")
+            exam.write_bytes(b"%PDF-laudo-retorno")
+            engine = SimpleNamespace(
+                ENTRY_DIR=entry,
+                PENDING_DIR=pending,
+                fitz=SimpleNamespace(open=lambda _path: FakePdf()),
+                file_sha256=lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                ASO_EXAM_DATE_WINDOW_DAYS=3,
+                _signed_date_difference_days=lambda _document_date, _aso_date: 4,
+            )
+            source_item = {
+                "source": str(exam),
+                "date": "18.01.2026",
+                "row_index": 0,
+                "ready": False,
+            }
+            target_item = {
+                "is_upseg_group": True,
+                "aso_source": str(aso),
+                "employee": "COLABORADOR TESTE",
+                "folder_name": "COLABORADOR TESTE",
+                "date": "14.01.2026",
+                "attendance_type": "PERIÓDICO",
+                "ready": True,
+                "exam_sources": [str(aso)],
+                "source_files": [str(aso)],
+                "source_count": 1,
+                "unique_pages": 1,
+                "row_index": 1,
+            }
+            source_row = {"Arquivo original": exam.name}
+            target_row = {"Arquivo original": aso.name}
+            analysis = {
+                "items": [source_item, target_item],
+                "results": [source_row, target_row],
+            }
+
+            with self.assertRaisesRegex(ValueError, "confirme a exceção de data"):
+                attach_pending_pdf(analysis, 0, 1, engine)
+
+            self.assertIsNone(source_item.get("manual_attached_to"))
+            self.assertEqual(len(target_item["source_files"]), 1)
+
+            attach_pending_pdf(
+                analysis, 0, 1, engine, confirm_outside_window=True
+            )
+
+            self.assertEqual(source_item["manual_attached_to"], 1)
+            self.assertIn(str(exam.resolve()), target_item["source_files"])
+            self.assertEqual(
+                target_item["manual_date_window_exceptions"][0]["delta_days"], 4
+            )
+            self.assertIn("laudo_retorno_clinica.pdf", target_row["Documentos associados fora da janela de 3 dias"])
+            self.assertIn("EXCEÇÃO MANUAL CONFIRMADA", target_row["Status da associação por data"])
+            self.assertIn("EXCEÇÃO DE DATA CONFIRMADA", source_row["Resultado"])
+
     def test_quantity_only_date_review_error_remains_resolvable_in_central(self):
         item = self._package(ready=False)
         item["date_review_required"] = False
