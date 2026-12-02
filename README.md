@@ -1,4 +1,4 @@
-# Organizador Medicina Web 2.3.0
+# Organizador Medicina Web 2.3.1
 
 Aplicação Streamlit para leitura de documentos ocupacionais, importação da base Benner, agrupamento de pacotes UPSEG, conferência manual e geração de dossiês.
 
@@ -16,15 +16,15 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
 5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
 
-## Atualização 2.3.0 — Associação por data e montagem manual
+## Atualização 2.3.1 — Associação por data e montagem manual
 
-### Janela de 5 dias entre ASO e exame
+### Janela de 3 dias entre ASO e exame
 
-- Um exame pode ser associado ao mesmo atendimento quando sua data estiver até 5 dias antes ou depois da data do ASO.
+- Um exame pode ser associado ao mesmo atendimento quando sua data estiver até 3 dias antes ou depois da data do ASO.
 - A associação automática exige nome completo compatível, mesmo tipo de atendimento, exame solicitado no ASO (ou ficha clínica reconhecida) e confirmação forte de identidade por CPF ou data de nascimento corroborada.
 - O prontuário e a pasta final usam a data do ASO como referência, portanto exames de dias diferentes dentro da janela não criam pastas separadas.
 - Quando falta CPF/data de nascimento corroborada, mas nome, atendimento e exame são compatíveis, o documento vira candidato à conferência manual.
-- Diferença superior a 5 dias não é associada automaticamente. A mesma regra vale para associação manual quando a data do exame está legível.
+- Diferença superior a 3 dias não é associada automaticamente. A mesma regra vale para associação manual quando a data do exame está legível.
 - Se houver mais de um ASO concorrente para a mesma pessoa, a associação ambígua continua para conferência.
 
 ### Deduplicação de ASOs
@@ -38,7 +38,7 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
 - A Central exibe ASOs isolados que foram reconhecidos parcialmente, mas não puderam ser usados automaticamente.
 - O usuário visualiza o PDF, pesquisa e seleciona o funcionário no Benner, confirma o tipo de atendimento e a data, escolhe os laudos e confirma o conjunto.
 - Os PDFs escolhidos entram no mesmo fluxo de consolidação do prontuário e separação do ASO.
-- Documentos com data legível a mais de 5 dias do ASO são retirados da lista e não podem ser anexados àquele pacote.
+- Documentos com data legível a mais de 3 dias do ASO são retirados da lista e não podem ser anexados àquele pacote.
 - Quando a data não pode ser lida, o sistema não inventa uma data: a decisão depende da conferência visual e da confirmação explícita.
 - Um documento escolhido manualmente não é movimentado uma segunda vez como arquivo individual.
 
