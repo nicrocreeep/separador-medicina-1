@@ -252,12 +252,8 @@ def attach_pending_pdf(
     analysis: dict,
     source_index: int,
     target_index: int,
-    confirmed: bool,
     engine,
 ) -> None:
-    if not confirmed:
-        raise ValueError("Marque a confirmação de que o documento pertence ao atendimento selecionado.")
-
     items = analysis.get("items", [])
     results = analysis.get("results", [])
     source_item = items[source_index]
@@ -855,10 +851,6 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                             format_func=lambda value: target_labels[value],
                             key=f"manual_target_{run_id}_{source_index}",
                         )
-                        attach_confirmed = st.checkbox(
-                            "Conferi o documento e confirmo que pertence a este atendimento.",
-                            key=f"manual_confirm_attach_{run_id}_{source_index}",
-                        )
                         if st.button(
                             "JUNTAR AO PRONTUÁRIO",
                             type="primary",
@@ -867,7 +859,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                         ):
                             try:
                                 attach_pending_pdf(
-                                    analysis, source_index, int(target_index), attach_confirmed, engine
+                                    analysis, source_index, int(target_index), engine
                                 )
                                 st.success("Documento anexado. Ele será incorporado ao prontuário no ZIP final.")
                                 st.rerun()
@@ -876,18 +868,12 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                     else:
                         st.info("Ainda não existe um prontuário com identidade e atendimento confirmados para receber este documento.")
 
-                    exclude_confirmed = st.checkbox(
-                        "Confirmo que este documento está incorreto e deve ser retirado deste lote.",
-                        key=f"manual_confirm_exclude_{run_id}_{source_index}",
-                    )
                     if st.button(
                         "EXCLUIR DOCUMENTO DO LOTE",
                         key=f"manual_exclude_{run_id}_{source_index}",
                         use_container_width=True,
                     ):
                         try:
-                            if not exclude_confirmed:
-                                raise ValueError("Marque a confirmação de exclusão.")
                             exclude_document(analysis, source_index, engine)
                             st.success("Documento excluído deste lote. O arquivo original no computador não foi apagado.")
                             st.rerun()
