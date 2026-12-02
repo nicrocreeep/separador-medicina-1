@@ -5,16 +5,52 @@ import hashlib
 
 
 def _safe_pdf_path(raw_path: str, engine) -> Path:
-    path = Path(raw_path).resolve()
+    """Resolve um PDF do lote, inclusive quando o provedor recriou caminhos temporários."""
+    raw = Path(raw_path)
     allowed_roots = [Path(engine.ENTRY_DIR).resolve(), Path(engine.PENDING_DIR).resolve()]
-    if not any(path == root or root in path.parents for root in allowed_roots):
-        raise ValueError("O arquivo não pertence à Entrada nem à pasta temporária de conferência desta execução.")
-    if not path.is_file() or path.suffix.lower() != ".pdf":
-        raise FileNotFoundError(
-            "O PDF original não está mais disponível nesta execução. "
-            "A Central de Conferência deve ser utilizada antes da confirmação final."
-        )
-    return path
+    try:
+        path = raw.resolve()
+    except OSError:
+        path = raw
+    if any(path == root or root in path.parents for root in allowed_roots):
+        if path.is_file() and path.suffix.lower() == ".pdf":
+            return path
+
+    # Recuperação segura por nome: procura somente dentro das duas pastas do lote.
+    # Nunca aceita caminhos externos fornecidos pelo conteúdo do PDF/CSV.
+    filename = raw.name
+    if filename:
+        for root in allowed_roots:
+            if not root.is_dir():
+                continue
+            try:
+                for candidate in root.rglob(filename):
+                    resolved = candidate.resolve()
+                    if (resolved == root or root in resolved.parents) and resolved.is_file() and resolved.suffix.lower() == ".pdf":
+                        return resolved
+            except OSError:
+                continue
+    raise FileNotFoundError(
+        f"O PDF original '{filename or raw_path}' não foi localizado nas pastas temporárias desta execução. "
+        "O item continuará visível na Central, mas será necessário reenviar o mesmo arquivo para visualizá-lo."
+    )
+
+
+def _item_pdf_path(item: dict, engine) -> Path:
+    """Tenta todas as referências de origem do item e recupera pelo nome dentro do lote."""
+    candidates = []
+    if item.get("source"):
+        candidates.append(str(item["source"]))
+    candidates.extend(str(value) for value in (item.get("source_files") or []) if value)
+    last_error = None
+    for raw_path in dict.fromkeys(candidates):
+        try:
+            return _safe_pdf_path(raw_path, engine)
+        except Exception as exc:
+            last_error = exc
+    if last_error:
+        raise last_error
+    raise FileNotFoundError("O item não contém referência ao PDF original.")
 
 
 def _date_outside_aso_window(document_date: str, aso_date: str, engine) -> int | None:
@@ -94,14 +130,8 @@ def _pending_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
             continue
         if item.get("is_upseg_group") and item.get("aso_source"):
             continue
-        raw_path = item.get("source")
-        if not raw_path:
-            source_files = item.get("source_files", [])
-            raw_path = source_files[0] if len(source_files) == 1 else None
-        if not raw_path:
-            continue
         try:
-            path = _safe_pdf_path(str(raw_path), engine)
+            path = _item_pdf_path(item, engine)
         except Exception:
             continue
         if str(path) in seen_paths:
@@ -119,14 +149,8 @@ def _manual_aso_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]
             continue
         if item.get("manual_attached_to") is not None or item.get("manual_excluded"):
             continue
-        raw_path = item.get("source")
-        if not raw_path:
-            source_files = item.get("source_files", [])
-            raw_path = source_files[0] if len(source_files) == 1 else None
-        if not raw_path:
-            continue
         try:
-            path = _safe_pdf_path(str(raw_path), engine)
+            path = _item_pdf_path(item, engine)
         except Exception:
             continue
         result.append((index, item, path))
@@ -134,13 +158,10 @@ def _manual_aso_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]
 
 
 def _item_single_pdf(item: dict, engine) -> Path:
-    raw_path = item.get("source")
-    if not raw_path:
-        source_files = item.get("source_files", [])
-        raw_path = source_files[0] if len(source_files) == 1 else None
-    if not raw_path:
-        raise ValueError("Não foi possível localizar o PDF selecionado.")
-    return _safe_pdf_path(str(raw_path), engine)
+    try:
+        return _item_pdf_path(item, engine)
+    except Exception as exc:
+        raise ValueError(f"Não foi possível localizar o PDF selecionado: {exc}") from exc
 
 
 def _manual_attachable_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
@@ -157,14 +178,8 @@ def _manual_attachable_documents(analysis: dict, engine) -> list[tuple[int, dict
         # Não ofereça um pacote UPSEG já composto como se fosse um laudo individual.
         if item.get("is_upseg_group") and item.get("aso_source"):
             continue
-        raw_path = item.get("source")
-        if not raw_path:
-            source_files = item.get("source_files", [])
-            raw_path = source_files[0] if len(source_files) == 1 else None
-        if not raw_path:
-            continue
         try:
-            path = _safe_pdf_path(str(raw_path), engine)
+            path = _item_pdf_path(item, engine)
         except Exception:
             continue
         if str(path) in seen:
@@ -949,6 +964,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
 
     if pending:
         st.markdown("#### Documentos sem associação")
+        st.caption("Cada documento pendente pode ser visualizado, baixado, associado a um prontuário ou excluído somente deste lote.")
         for source_index, source_item, source_path in pending:
             if source_item.get("manual_is_aso"):
                 continue
@@ -958,6 +974,17 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 left, right = st.columns([1.2, 1])
                 with left:
                     _render_pdf_preview(st, engine, source_path, f"{run_id}_doc_{source_index}")
+                    try:
+                        st.download_button(
+                            "BAIXAR PDF ORIGINAL",
+                            data=source_path.read_bytes(),
+                            file_name=source_path.name,
+                            mime="application/pdf",
+                            key=f"manual_download_pending_{run_id}_{source_index}",
+                            use_container_width=True,
+                        )
+                    except OSError as exc:
+                        st.error(f"Não foi possível preparar o download deste PDF: {exc}")
                 with right:
                     st.write(f"**Identificação sugerida:** {source_row.get('Colaborador') or source_item.get('manual_name') or 'não identificada'}")
                     st.write(f"**Tipo reconhecido:** {source_row.get('Tipo identificado') or 'não identificado'}")
@@ -1110,10 +1137,49 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                     except Exception as exc:
                         st.error(str(exc))
 
-    if not pending and not blocked and not manual_asos:
+    remaining = unresolved_count(analysis)
+    visible_indices = {entry[0] for entry in pending}
+    visible_indices.update(entry[0] for entry in blocked)
+    visible_indices.update(entry[0] for entry in manual_asos)
+    hidden_unresolved = [
+        (index, item) for index, item in enumerate(analysis.get("items", []))
+        if not item.get("ready")
+        and item.get("manual_attached_to") is None
+        and not item.get("manual_excluded")
+        and index not in visible_indices
+    ]
+    if hidden_unresolved:
+        st.markdown("#### Pendências que precisam de recuperação")
+        st.error(
+            f"{len(hidden_unresolved)} item(ns) continuam sem decisão, mas não entraram nas listas normais da Central. "
+            "Isso não será tratado como lote sem pendências."
+        )
+        for item_index, item in hidden_unresolved:
+            row = _row_for_item(analysis, item)
+            title = str(item.get("display_name") or row.get("Arquivo original") or f"Item {item_index + 1}")
+            with st.expander(f"RECUPERAR — {title}", expanded=True):
+                st.write(f"**Colaborador:** {row.get('Colaborador') or item.get('employee') or 'não identificado'}")
+                st.write(f"**Tipo:** {row.get('Tipo identificado') or item.get('doc_type') or 'não identificado'}")
+                st.write(f"**Motivo:** {row.get('Resultado') or 'não informado'}")
+                try:
+                    recovery_path = _item_pdf_path(item, engine)
+                    _render_pdf_preview(st, engine, recovery_path, f"{run_id}_recovery_{item_index}")
+                    st.download_button(
+                        "BAIXAR PDF ORIGINAL",
+                        data=recovery_path.read_bytes(),
+                        file_name=recovery_path.name,
+                        mime="application/pdf",
+                        key=f"manual_download_recovery_{run_id}_{item_index}",
+                        use_container_width=True,
+                    )
+                    st.info("O arquivo foi recuperado. Selecione o mesmo item na lista normal após atualizar a página.")
+                except Exception as exc:
+                    st.error(str(exc))
+                    st.caption("A decisão permanece bloqueada para não permitir movimentação sem conferir o documento original.")
+
+    if remaining == 0:
         st.success("Nenhum documento precisa de decisão manual neste lote.")
 
-    remaining = unresolved_count(analysis)
     if remaining:
         st.warning(
             f"Restam {remaining} item(ns) sem decisão. Para gerar o ZIP final, associe ao prontuário correto, "
