@@ -1,0 +1,20 @@
+# Atualização 2.3.4
+
+A Central de Conferência agora permite anexar manualmente exames realizados mais de 3 dias antes/depois do ASO, desde que o usuário confirme explicitamente que pertencem ao mesmo atendimento.
+
+A exceção fica registrada no relatório CSV:
+- Status da associação por data: EXCEÇÃO MANUAL CONFIRMADA.
+- Documento associado fora da janela de 3 dias e diferença de dias.
+- A regra automática de 3 dias permanece inalterada.
+
+Arquivos alterados:
+- modules/manual_review.py
+- modules/engine.py
+- tests/test_manual_review.py
+- README.md
+
+Arquivos novos:
+- CHANGELOG_2.3.4.md
+- ATUALIZAR_GITHUB_2.3.4.txt
+
+Após o deploy, confira o cabeçalho **Organizador Medicina Web 2.3.4**.
