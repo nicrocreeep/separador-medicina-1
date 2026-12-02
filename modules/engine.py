@@ -2547,7 +2547,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 requested_match_for_date_review = bool(
                     (candidate_exam_keys | candidate_checklist_keys)
                     & set(anchor.get("requested_exam_keys", set()))
-                )
+                ) or bool(candidate.get("clinical_form"))
                 candidate_birth_date = candidate.get("birth_date", "")
                 cpf_confirmed = bool(anchor.get("cpf") and doc_cpfs and anchor["cpf"] in doc_cpfs)
                 birth_date_confirmed = bool(
@@ -3516,7 +3516,10 @@ def analyze_pdfs(progress_callback=None) -> dict:
             doc_type == "ASO"
             or (aso_pages == 1 and not exam_keys and not clinical_form)
         )
-        manual_aso_text = "\n".join(page for page in pages_text if page_is_aso(page)) if manual_is_aso else ""
+        manual_aso_text = (
+            "\n".join(page for page in pages_text if page_is_aso(page))
+            or "\n".join(pages_text)
+        ) if manual_is_aso else ""
         manual_requested_exam_details = (
             extract_aso_requested_exam_details(manual_aso_text)
             if manual_is_aso else
