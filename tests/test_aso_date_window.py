@@ -49,6 +49,7 @@ class ASODateWindowTests(unittest.TestCase):
             "employee": "COLABORADOR TESTE",
             "attendance_type": "DEMISSIONAL",
             "date": "09.10.2026",
+            "row_index": 0,
         }
         row = {
             "Resultado": "CONFERIR — associação com diferença de até 5 dias aguardando confirmação manual",
