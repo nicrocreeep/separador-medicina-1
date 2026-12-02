@@ -2923,6 +2923,10 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
             continue
         row = results[int(row_index)]
         base_errors = list(item.get("date_review_base_errors", []))
+        non_quantity_base_errors = [
+            error for error in base_errors
+            if "quantidade suficiente de laudos distintos" not in normalize_text(str(error))
+        ]
         can_be_ready = bool(item.get("can_be_ready_after_date_review"))
         if approved and can_be_ready and not non_quantity_base_errors:
             item["date_review_required"] = False
