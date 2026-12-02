@@ -1,0 +1,27 @@
+# Atualização 2.3.0
+
+A versão 2.3.0 foi enviada diretamente à branch main.
+
+Arquivos atualizados:
+- app.py
+- modules/engine.py
+- modules/manual_review.py
+- README.md
+- tests/test_manual_review.py
+- tests/test_manual_aso_package.py
+
+Arquivos de teste/documentação novos:
+- tests/test_aso_date_window.py
+- CHANGELOG_2.3.0.md
+
+Após o Streamlit Cloud atualizar, confira se o cabeçalho mostra **Organizador Medicina Web 2.3.0**.
+
+Teste recomendado, usando primeiro PDFs fictícios/anonimizados:
+1. ASO em 09/10 e exame em 10/10: deve entrar no mesmo pacote/pasta do ASO.
+2. ASO e exame com diferença de exatamente 5 dias: dentro da janela.
+3. Diferença de 6 dias: não deve ser oferecida para associação automática nem manual.
+4. Dois ASOs byte-a-byte idênticos: devem ser tratados como uma âncora, com duplicata registrada.
+5. ASO parcialmente reconhecido: deve aparecer na Central para escolher funcionário do Benner, atendimento, data e laudos.
+6. Confirmar que o PDF escolhido manualmente não é movido individualmente duas vezes.
+7. Caso com mais de um ASO concorrente deve continuar para conferência manual.
+8. Pacote com somente bloqueio de quantidade deve ficar disponível para anexar laudo adicional ou confirmação manual.
