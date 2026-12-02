@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.3.1"
+ENGINE_VERSION = "2.3.2"
 ASO_EXAM_DATE_WINDOW_DAYS = 3
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
