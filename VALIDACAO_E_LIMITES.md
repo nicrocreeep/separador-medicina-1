@@ -1,4 +1,7 @@
-# Validação e limites — Organizador Medicina Web 2.0.2
+# Validação e limites — Organizador Medicina Web (base histórica 2.0.2)
+
+> Este documento contém resultados de validação da versão 2.0.2 e mantém algumas observações históricas. Para o fluxo atual, consulte o README e o changelog da versão publicada. Na versão 2.3.4, a Central permite uma exceção manual para exames com mais de 3 dias, mediante confirmação explícita e registro no relatório CSV; a associação automática continua limitada a 3 dias.
+
 
 ## Origem do motor
 
@@ -35,7 +38,9 @@ O módulo `modules/engine.py` foi extraído/adaptado do motor da versão desktop
 - O pacote de dossiês precisa ser extraído na pasta oficial `DOSSIE COLABORADORES`; as pastas dos colaboradores aparecem diretamente na raiz do ZIP.
 - O aplicativo não acessa diretamente a unidade de rede do computador e não substitui o processo interno de arquivamento na rede.
 - A complementação de ASOs segue a lógica de complementação já existente na versão desktop 1.27. Recuperar automaticamente ASOs que tenham sido classificados incorretamente como pendência exige uma evolução separada.
-- Laudos com diferença de exatamente 1 dia podem aparecer como candidatos para revisão manual; datas com diferença superior a 1 dia, divergência de atendimento, nome incompatível ou ausência de confirmação de identidade permanecem sem associação automática.
+- A associação automática continua restrita à janela de até 3 dias antes/depois do ASO. Documentos fora dessa janela não são associados automaticamente.
+- Na Central de Conferência, o usuário pode anexar manualmente um documento fora da janela a um prontuário com identidade e atendimento confirmados, após marcar a confirmação específica. A exceção fica registrada no CSV com o nome do arquivo e a diferença em dias.
+- A exceção manual não ignora validações de identidade, duplicidade, integridade do PDF ou confirmação do atendimento.
 
 ## Dados médicos e privacidade
 
