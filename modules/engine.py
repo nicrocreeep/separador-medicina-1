@@ -30,10 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-_ocr_profile = "balanced"
-_ocr_fallback_active = False
-_ocr_runtime_model = "PP-OCRv6 SMALL"
-ENGINE_VERSION = "2.3.8"
+ENGINE_VERSION = "2.3.7"
 ASO_EXAM_DATE_WINDOW_DAYS = 3
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
@@ -601,46 +598,16 @@ def get_or_create_local_person(person_key: str, cpf: str | None, name: str, sour
         con.commit()
         return name.strip(), folder_name
 
-def set_ocr_profile(profile: str) -> None:
-    """Seleciona perfil OCR; mudar o perfil invalida apenas a instância em memória."""
-    global _ocr_profile, _ocr_engine, _ocr_error, _ocr_fallback_active, _ocr_runtime_model
-    normalized = str(profile or "balanced").strip().lower()
-    if normalized not in {"balanced", "fast"}:
-        raise ValueError("Perfil OCR inválido. Use 'balanced' ou 'fast'.")
-    if normalized == _ocr_profile:
-        return
-    _ocr_profile = normalized
-    _ocr_engine = None
-    _ocr_error = None
-    _ocr_fallback_active = False
-    _ocr_runtime_model = "PP-OCRv6 TINY" if normalized == "fast" else "PP-OCRv6 SMALL"
-
-
 def get_ocr_engine():
-    """Inicializa OCR local somente quando uma página precisa de OCR."""
-    global _ocr_engine, _ocr_error, _ocr_runtime_model
+    """Inicializa OCR local apenas quando necessário (primeiro PDF digitalizado)."""
+    global _ocr_engine, _ocr_error
     if _ocr_engine is not None:
         return _ocr_engine
     if _ocr_error is not None:
         raise RuntimeError(_ocr_error)
     try:
         from rapidocr import RapidOCR
-        if _ocr_profile == "fast":
-            # PP-OCRv6 Tiny é menor que Small e suporta português.
-            # Mantemos o classificador de orientação ligado por segurança documental.
-            params = {
-                "Det.model_type": "tiny",
-                "Det.lang_type": "pt",
-                "Rec.model_type": "tiny",
-                "Rec.lang_type": "pt",
-                "EngineConfig.onnxruntime.intra_op_num_threads": 2,
-                "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-            }
-            _ocr_engine = RapidOCR(params=params)
-            _ocr_runtime_model = "PP-OCRv6 TINY"
-        else:
-            _ocr_engine = RapidOCR()
-            _ocr_runtime_model = "PP-OCRv6 SMALL"
+        _ocr_engine = RapidOCR()
         return _ocr_engine
     except Exception as exc:
         _ocr_error = (
@@ -650,58 +617,17 @@ def get_ocr_engine():
         )
         raise RuntimeError(_ocr_error)
 
-
-def ocr_page(page, engine, np, scale=None):
-    """Executa OCR local com escala definida pelo perfil de velocidade."""
-    global _ocr_engine, _ocr_fallback_active, _ocr_runtime_model
-    if scale is None:
-        scale = 1.35 if _ocr_profile == "fast" else 2.0
+def ocr_page(page, engine, np, scale=2.0):
+    """Executa OCR local numa página; escala moderada reduz memória e processamento."""
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
     try:
         image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-        active_engine = _ocr_engine if _ocr_fallback_active and _ocr_engine is not None else engine
-        try:
-            result = active_engine(image)
-        except Exception:
-            # Se os pesos Tiny não puderem ser baixados/carregados, volta automaticamente
-            # ao modelo Small já incluído no pacote. A aplicação continua funcionando.
-            if _ocr_profile != "fast" or _ocr_fallback_active:
-                raise
-            from rapidocr import RapidOCR
-            _ocr_engine = RapidOCR()
-            _ocr_fallback_active = True
-            _ocr_runtime_model = "PP-OCRv6 SMALL (fallback)"
-            result = _ocr_engine(image)
+        result = engine(image)
         lines = getattr(result, "txts", None) if result is not None else None
         return "\n".join(str(line) for line in (lines or []) if str(line).strip())
     finally:
         # Libera os buffers grandes de imagem assim que termina cada página.
         del pix
-
-
-def _page_has_large_embedded_image(page, minimum_ratio: float = 0.15) -> bool:
-    """Detecta digitalizações/fotos grandes para não pular OCR complementar."""
-    try:
-        bounds = page.rect
-        page_area = max(1.0, float(bounds.width) * float(bounds.height))
-        image_area = 0.0
-        seen_xrefs = set()
-        for image in page.get_images(full=True):
-            xref = int(image[0])
-            if xref <= 0 or xref in seen_xrefs:
-                continue
-            seen_xrefs.add(xref)
-            for rect in page.get_image_rects(xref):
-                width = max(0.0, min(float(rect.x1), float(bounds.x1)) - max(float(rect.x0), float(bounds.x0)))
-                height = max(0.0, min(float(rect.y1), float(bounds.y1)) - max(float(rect.y0), float(bounds.y0)))
-                image_area += width * height
-                if image_area / page_area >= minimum_ratio:
-                    return True
-        return False
-    except Exception:
-        # Em caso de dúvida, não pule OCR complementar.
-        return True
-
 
 def _ocr_needs_refinement(text: str) -> bool:
     """Só repete em resolução alta quando a leitura rápida trouxe pouco texto útil."""
@@ -745,22 +671,6 @@ def extract_pdf_pages(path: Path, progress_callback=None, file_index=1, file_tot
             if useful_chars >= 35:
                 native_count += 1
 
-            # No perfil rápido, evita a segunda passagem em páginas digitais com texto
-            # suficiente. Se houver imagem grande (página escaneada/fotografada), mantém OCR.
-            if (
-                force_ocr
-                and _ocr_profile == "fast"
-                and useful_chars >= 320
-                and not _page_has_large_embedded_image(page)
-            ):
-                pages_text.append(text)
-                if progress_callback:
-                    progress_callback(
-                        fraction_done,
-                        f"Arquivo {file_index}/{file_total} — texto digital suficiente; OCR complementar dispensado na página {page_number}/{total_pages}",
-                    )
-                continue
-
             # A primeira leitura já executa OCR em páginas com pouco/nenhum texto nativo.
             # Repetir o mesmo modelo na mesma página, em seguida, só duplica o custo.
             # Reutiliza o resultado anterior (incluindo a tentativa de refinamento 2.5).
@@ -784,14 +694,12 @@ def extract_pdf_pages(path: Path, progress_callback=None, file_index=1, file_tot
                 if progress_callback:
                     progress_callback(fraction_start, f"Arquivo {file_index}/{file_total} — OCR da página {page_number}/{total_pages}")
                 page_started = time.perf_counter()
-                primary_scale = 1.35 if _ocr_profile == "fast" else 2.0
-                refinement_scale = 1.85 if _ocr_profile == "fast" else 2.5
-                ocr_text = ocr_page(page, engine, np, scale=primary_scale)
+                ocr_text = ocr_page(page, engine, np, scale=2.0)
                 ocr_count += 1
                 if _ocr_needs_refinement(ocr_text):
                     if progress_callback:
                         progress_callback(fraction_start, f"Arquivo {file_index}/{file_total} — refinando OCR da página {page_number}/{total_pages}")
-                    refined = ocr_page(page, engine, np, scale=refinement_scale)
+                    refined = ocr_page(page, engine, np, scale=2.5)
                     refined_count += 1
                     if len(re.sub(r"[^A-Z0-9]", "", normalize_text(refined))) > len(re.sub(r"[^A-Z0-9]", "", normalize_text(ocr_text))):
                         ocr_text = refined
@@ -814,8 +722,6 @@ def extract_pdf_pages(path: Path, progress_callback=None, file_index=1, file_tot
         method = f"Texto do PDF ({native_count} páginas)"
     if reused_ocr_count:
         method += f"; {reused_ocr_count} páginas OCR reutilizadas"
-    if _ocr_profile == "fast":
-        method += f"; perfil rápido ({_ocr_runtime_model})"
     return pages_text, method
 
 EXAM_PATTERNS = {
@@ -2397,7 +2303,7 @@ OCR_CHECKPOINT_SCHEMA = 1
 
 def _ocr_checkpoint_path(path: Path, checkpoint_dir: Path | str, force_ocr: bool = False) -> tuple[Path, str]:
     source_sha = file_sha256(Path(path))
-    mode = f"{_ocr_profile}_{'force' if force_ocr else 'base'}"
+    mode = "force" if force_ocr else "base"
     target_dir = Path(checkpoint_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -2419,8 +2325,7 @@ def _load_ocr_checkpoint(path: Path, checkpoint_dir: Path | str | None,
         if (
             payload.get("schema") != OCR_CHECKPOINT_SCHEMA
             or payload.get("source_sha256") != source_sha
-            or payload.get("mode") != f"{_ocr_profile}_{'force' if force_ocr else 'base'}"
-            or payload.get("profile") != _ocr_profile
+            or payload.get("mode") != ("force" if force_ocr else "base")
             or not isinstance(payload.get("pages"), list)
             or not all(isinstance(page, str) for page in payload["pages"])
             or not payload.get("pages")
@@ -2442,8 +2347,7 @@ def _save_ocr_checkpoint(path: Path, checkpoint_dir: Path | str | None,
     payload = {
         "schema": OCR_CHECKPOINT_SCHEMA,
         "source_sha256": source_sha,
-        "mode": f"{_ocr_profile}_{'force' if force_ocr else 'base'}",
-        "profile": _ocr_profile,
+        "mode": "force" if force_ocr else "base",
         "pages": pages,
         "method": method,
     }
