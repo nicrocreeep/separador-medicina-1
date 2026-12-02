@@ -54,7 +54,7 @@ class ManualASOPackageTests(unittest.TestCase):
             ),
             mask_cpf=lambda cpf: "***.***.***-**",
             _signed_date_difference_days=core_engine._signed_date_difference_days,
-            ASO_EXAM_DATE_WINDOW_DAYS=5,
+            ASO_EXAM_DATE_WINDOW_DAYS=3,
         )
 
     def test_manually_builds_package_from_unrecognized_aso_and_ready_individual_pdf(self):
@@ -122,7 +122,7 @@ class ManualASOPackageTests(unittest.TestCase):
             self.assertEqual(analysis["results"][1]["Resultado"], "INCLUÍDO EM PACOTE MONTADO MANUALMENTE — COLABORADOR TESTE")
 
 
-    def test_manual_package_rejects_exam_more_than_five_days_from_aso(self):
+    def test_manual_package_rejects_exam_more_than_three_days_from_aso(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             engine = self._fake_engine(root)
@@ -155,10 +155,10 @@ class ManualASOPackageTests(unittest.TestCase):
                     "DEMISSIONAL", "09/10/2026", True, engine
                 )
 
-    def test_manual_date_window_accepts_five_days_and_rejects_six(self):
+    def test_manual_date_window_accepts_three_days_and_rejects_four(self):
         engine = self._fake_engine(Path(tempfile.mkdtemp()))
-        self.assertIsNone(_date_outside_aso_window("14.10.2026", "09.10.2026", engine))
-        self.assertEqual(_date_outside_aso_window("15.10.2026", "09.10.2026", engine), 6)
+        self.assertIsNone(_date_outside_aso_window("12.10.2026", "09.10.2026", engine))
+        self.assertEqual(_date_outside_aso_window("13.10.2026", "09.10.2026", engine), 4)
 
     def test_manual_package_requires_explicit_confirmation(self):
         with tempfile.TemporaryDirectory() as temp:
