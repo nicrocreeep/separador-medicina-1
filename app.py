@@ -623,9 +623,23 @@ with st.sidebar:
     st.divider()
     st.caption("Motor documental baseado nas regras do Organizador Medicina desktop v1.27.")
     st.caption("A Central de Conferência é usada antes da confirmação final para anexar documentos ou excluí-los do lote.")
+    st.checkbox(
+        "OCR rápido (experimental)",
+        value=True,
+        key="ocr_fast_mode",
+        help="Usa PP-OCRv6 Tiny, renderização menor e menos OCR complementar em páginas com texto digital suficiente. Confira CPF, nome e datas; desmarque para voltar ao perfil anterior.",
+    )
+    st.caption(
+        "O perfil rápido pode reduzir a precisão em letras pequenas ou manuscritas. "
+        "O perfil anterior continua disponível desmarcando a opção."
+    )
     if st.button("Limpar sessão e arquivos temporários", use_container_width=True):
         _reset_session()
         st.rerun()
+
+engine.set_ocr_profile(
+    "fast" if st.session_state.get("ocr_fast_mode", True) else "balanced"
+)
 
 st.subheader("1. Enviar documentos")
 col1, col2 = st.columns([1, 1])
