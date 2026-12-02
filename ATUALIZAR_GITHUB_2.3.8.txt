@@ -1,0 +1,24 @@
+# Teste de OCR rápido — versão 2.3.8
+
+A versão 2.3.8 inclui dois perfis no menu lateral.
+
+## Perfil rápido (padrão)
+- PP-OCRv6 Tiny para detecção e reconhecimento.
+- Imagem renderizada em menor resolução.
+- Menos OCR complementar em páginas com texto digital suficiente e sem imagem grande.
+- Mantém o classificador de orientação ligado.
+- Tenta voltar automaticamente ao PP-OCRv6 Small se os pesos Tiny não carregarem.
+
+## Perfil anterior
+Desmarque **OCR rápido (experimental)** para usar novamente o PP-OCRv6 Small e os parâmetros anteriores de resolução e refinamento.
+
+## Roteiro de comparação
+1. Atualize o app e confira o cabeçalho 2.3.8.
+2. Use um lote pequeno de documentos fictícios/desidentificados; não use documentos médicos reais sem autorização da empresa.
+3. Com o perfil rápido marcado, anote tempo total e resultado de cada documento.
+4. Confira manualmente nome, CPF, data, tipo de atendimento e exames reconhecidos.
+5. Repita o mesmo lote com a opção desmarcada.
+6. Compare velocidade e precisão. Não aprove automaticamente um perfil mais rápido se ele perder campos necessários.
+7. Para voltar ao comportamento anterior, basta desmarcar a opção; não precisa restaurar backup nem fazer novo commit.
+
+A primeira leitura pode demorar mais por causa do carregamento/possível download dos pesos Tiny. Os resultados seguintes devem ser comparados após o aquecimento.
