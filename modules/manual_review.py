@@ -44,6 +44,12 @@ def _row_for_item(analysis: dict, item: dict) -> dict:
     return results[int(row_index)]
 
 
+def _only_quantity_block(item: dict) -> bool:
+    """True quando os bloqueios-base são vazios ou exclusivamente a quantidade mínima de laudos."""
+    errors = [str(value).casefold() for value in (item.get("date_review_base_errors") or []) if str(value).strip()]
+    return all("quantidade suficiente de laudos distintos" in value for value in errors)
+
+
 def _safe_package_target(item: dict, row: dict) -> bool:
     if not (
         item.get("is_upseg_group")
@@ -62,7 +68,7 @@ def _safe_package_target(item: dict, row: dict) -> bool:
     return (
         "QUANTIDADE SUFICIENTE DE LAUDOS" in reason
         and not item.get("date_review_required")
-        and not item.get("date_review_base_errors")
+        and _only_quantity_block(item)
     )
 
 
@@ -406,7 +412,7 @@ def confirm_blocked_package(analysis: dict, package_index: int, confirmed: bool)
         and item.get("attendance_type")
         and "QUANTIDADE SUFICIENTE DE LAUDOS" in reason
         and not item.get("date_review_required")
-        and not item.get("date_review_base_errors")
+        and _only_quantity_block(item)
         and len(item.get("exam_sources", [])) >= 1
     ):
         raise ValueError("Este pacote possui outros bloqueios além da quantidade de laudos e não pode ser liberado por esta confirmação.")
@@ -646,7 +652,7 @@ def _quantity_blocked(item: dict, row: dict) -> bool:
         and not item.get("ready")
         and "QUANTIDADE SUFICIENTE DE LAUDOS" in reason
         and not item.get("date_review_required")
-        and not item.get("date_review_base_errors")
+        and _only_quantity_block(item)
         and bool(item.get("employee") and item.get("date") and item.get("attendance_type"))
         and len(item.get("exam_sources", [])) >= 1
     )
