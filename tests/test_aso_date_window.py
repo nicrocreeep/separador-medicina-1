@@ -12,19 +12,19 @@ from modules.engine import (
 
 
 class ASODateWindowTests(unittest.TestCase):
-    def test_window_is_configured_to_five_days(self):
-        self.assertEqual(ASO_EXAM_DATE_WINDOW_DAYS, 5)
+    def test_window_is_configured_to_three_days(self):
+        self.assertEqual(ASO_EXAM_DATE_WINDOW_DAYS, 3)
 
-    def test_same_day_and_five_days_after_are_accepted(self):
+    def test_same_day_and_three_days_after_are_accepted(self):
         self.assertTrue(_within_aso_exam_date_window("2026-10-09", "2026-10-09"))
-        self.assertTrue(_within_aso_exam_date_window("2026-10-14", "2026-10-09"))
+        self.assertTrue(_within_aso_exam_date_window("2026-10-12", "2026-10-09"))
 
-    def test_five_days_before_is_accepted(self):
-        self.assertTrue(_within_aso_exam_date_window("2026-10-04", "2026-10-09"))
+    def test_three_days_before_is_accepted(self):
+        self.assertTrue(_within_aso_exam_date_window("2026-10-06", "2026-10-09"))
 
     def test_six_days_on_either_side_are_rejected(self):
-        self.assertFalse(_within_aso_exam_date_window("2026-10-15", "2026-10-09"))
-        self.assertFalse(_within_aso_exam_date_window("2026-10-03", "2026-10-09"))
+        self.assertFalse(_within_aso_exam_date_window("2026-10-13", "2026-10-09"))
+        self.assertFalse(_within_aso_exam_date_window("2026-10-05", "2026-10-09"))
 
     def test_invalid_dates_are_rejected(self):
         self.assertFalse(_within_aso_exam_date_window("data ilegível", "2026-10-09"))
@@ -52,7 +52,7 @@ class ASODateWindowTests(unittest.TestCase):
             "row_index": 0,
         }
         row = {
-            "Resultado": "CONFERIR — associação com diferença de até 5 dias aguardando confirmação manual",
+            "Resultado": "CONFERIR — associação com diferença de até 3 dias aguardando confirmação manual",
             "Correspondências para conferência": "",
         }
         analysis = {"items": [item], "results": [row]}
