@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -52,7 +53,25 @@ st.markdown(
 )
 
 
-def _new_workspace() -> str:
+def _upload_fingerprint(benner_upload, document_uploads) -> str:
+    """Identifica exatamente o conjunto de uploads para recuperar o mesmo lote após perda da sessão."""
+    def digest_upload(upload) -> tuple[str, int, str]:
+        name = str(getattr(upload, "name", "arquivo"))
+        view = upload.getbuffer()
+        content_hash = hashlib.sha256()
+        for offset in range(0, len(view), 1024 * 1024):
+            content_hash.update(view[offset:offset + 1024 * 1024])
+        return name, len(view), content_hash.hexdigest()
+
+    benner_info = digest_upload(benner_upload)
+    document_info = sorted(digest_upload(upload) for upload in (document_uploads or []))
+    digest = hashlib.sha256()
+    digest.update(json.dumps(benner_info, ensure_ascii=False).encode("utf-8"))
+    digest.update(json.dumps(document_info, ensure_ascii=False).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _new_workspace(job_fingerprint: str) -> str:
     old_root = st.session_state.get("workspace_root")
     old_analysis = st.session_state.get("analysis")
     old_result = st.session_state.get("final_result")
@@ -65,11 +84,48 @@ def _new_workspace() -> str:
             "Já existem dossiês prontos nesta sessão. Baixe todas as partes antes de iniciar outro lote. "
             "Depois use 'Limpar sessão e arquivos temporários' para liberar o espaço temporário."
         )
-    if old_root:
-        _cleanup_workspace(old_root)
-    root = tempfile.mkdtemp(prefix="organizador_medicina_web_")
+
+    jobs_root = Path(tempfile.gettempdir()) / "organizador_medicina_web_jobs"
+    jobs_root.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(jobs_root, 0o700)
+    except OSError:
+        pass
+    root = jobs_root / job_fingerprint
+    manifest_path = root / "job_manifest.json"
+    if root.exists() and not manifest_path.is_file():
+        # A preparação do upload foi interrompida antes de ficar completa.
+        _cleanup_workspace(str(root))
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
     engine.configure_workspace(root)
-    return root
+    return str(root)
+
+
+def _write_job_manifest(workspace: Path, payload: dict) -> None:
+    manifest = workspace / "job_manifest.json"
+    temporary = workspace / f"job_manifest.{uuid.uuid4().hex}.tmp"
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        os.chmod(temporary, 0o600)
+    except OSError:
+        pass
+    os.replace(temporary, manifest)
+
+
+def _read_job_manifest(workspace: Path) -> dict | None:
+    try:
+        with (workspace / "job_manifest.json").open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        return payload if isinstance(payload, dict) else None
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
 
 
 def _configure_session_workspace() -> Path:
@@ -440,29 +496,76 @@ def _start_normal_processing(benner_upload, document_uploads) -> None:
         return
     try:
         _check_upload_total([benner_upload, *document_uploads])
-        workspace_root = _new_workspace()
+        job_fingerprint = _upload_fingerprint(benner_upload, document_uploads)
+        workspace_root = _new_workspace(job_fingerprint)
         st.session_state.workspace_root = workspace_root
-        st.session_state.run_id = uuid.uuid4().hex[:10]
+        st.session_state.run_id = job_fingerprint[:10]
         st.session_state.analysis = None
         st.session_state.final_result = None
         st.session_state.archive_result = None
         workspace = Path(workspace_root)
         _configure_session_workspace()
-        with st.spinner("Importando e conferindo a planilha Benner..."):
-            benner_stats = _import_benner(benner_upload, workspace)
-        st.session_state.last_benner_stats = benner_stats
-        staged, warnings = _stage_input_uploads(document_uploads, workspace)
-        if not staged:
-            st.error("Nenhum PDF foi encontrado nos arquivos enviados.")
-            return
+
+        manifest = _read_job_manifest(workspace)
+        staged = []
+        warnings = []
+        benner_stats = {}
+        recovered = False
+        if manifest and manifest.get("fingerprint") == job_fingerprint:
+            try:
+                saved_paths = [Path(value).resolve() for value in manifest.get("staged_files", [])]
+                entry_root = Path(engine.ENTRY_DIR).resolve()
+                paths_are_safe = all(path.parent == entry_root and path.is_file() for path in saved_paths)
+                database_ready = Path(engine.DB_PATH).is_file()
+                if paths_are_safe and saved_paths and database_ready:
+                    staged = saved_paths
+                    warnings = list(manifest.get("warnings", []))
+                    benner_stats = dict(manifest.get("benner_stats", {}))
+                    recovered = True
+            except (OSError, TypeError, ValueError):
+                recovered = False
+
+        if recovered:
+            st.info(
+                f"Lote recuperado: {len(staged)} PDFs já estavam preparados. "
+                "O OCR de documentos concluídos será reutilizado; somente etapas ainda sem checkpoint serão executadas novamente."
+            )
+        else:
+            # Se o manifesto existe, mas seus arquivos não estão íntegros, começa um lote limpo.
+            _cleanup_workspace(workspace_root)
+            workspace.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(workspace, 0o700)
+            except OSError:
+                pass
+            _configure_session_workspace()
+            with st.spinner("Importando e conferindo a planilha Benner..."):
+                benner_stats = _import_benner(benner_upload, workspace)
+            staged, warnings = _stage_input_uploads(document_uploads, workspace)
+            if not staged:
+                st.error("Nenhum PDF foi encontrado nos arquivos enviados.")
+                return
+
         preflight = inspect_pdf_batch(staged)
-        st.session_state.preflight = preflight
         if preflight["pages"] > MAX_TOTAL_PAGES:
             st.error(
                 f"O lote possui {preflight['pages']:,} páginas. O limite operacional inicial é {MAX_TOTAL_PAGES:,}. "
                 "Divida o conjunto em lotes menores."
             )
             return
+
+        if not recovered:
+            _write_job_manifest(workspace, {
+                "fingerprint": job_fingerprint,
+                "staged_files": [str(path.resolve()) for path in staged],
+                "staged_count": len(staged),
+                "warnings": warnings,
+                "benner_stats": benner_stats,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            })
+
+        st.session_state.last_benner_stats = benner_stats
+        st.session_state.preflight = preflight
         if warnings:
             with st.expander("Avisos da extração do ZIP"):
                 for warning in warnings:
@@ -481,9 +584,13 @@ def _start_normal_processing(benner_upload, document_uploads) -> None:
         progress = st.progress(0.0)
         status = st.empty()
         callback = _progress_callback(progress, status, {"time": 0.0})
+        checkpoint_dir = workspace / "OCR_CHECKPOINTS"
         with st.spinner("Analisando documentos com as regras da versão 1.27..."):
             _configure_session_workspace()
-            analysis = engine.analyze_pdfs(progress_callback=callback)
+            analysis = engine.analyze_pdfs(
+                progress_callback=callback,
+                checkpoint_dir=checkpoint_dir,
+            )
         st.session_state.analysis = analysis
         st.session_state.analysis_mode = "PROCESSAMENTO_NORMAL"
         st.session_state.active_upload_warnings = warnings
