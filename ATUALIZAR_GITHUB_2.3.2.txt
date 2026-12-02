@@ -1,0 +1,22 @@
+# Atualização 2.3.2
+
+A versão 2.3.2 simplifica a Central de Conferência.
+
+Alterações:
+- Removido o checkbox antes de **JUNTAR AO PRONTUÁRIO**.
+- Removido o checkbox antes de **EXCLUIR DOCUMENTO DO LOTE**.
+- O clique no botão executa a ação diretamente.
+- As verificações de identidade, atendimento, janela de 3 dias, duplicidade e integridade continuam ativas.
+- Excluir documento remove apenas a cópia temporária do lote, não o original do computador.
+
+Arquivos alterados:
+- modules/manual_review.py
+- modules/engine.py
+- tests/test_manual_review.py
+- README.md
+
+Novos arquivos:
+- CHANGELOG_2.3.2.md
+- ATUALIZAR_GITHUB_2.3.2.txt
+
+Após a atualização do Streamlit Cloud, confira o cabeçalho **Organizador Medicina Web 2.3.2**.
