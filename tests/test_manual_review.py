@@ -128,6 +128,7 @@ class ManualReviewSafetyTests(unittest.TestCase):
                 fitz=SimpleNamespace(open=lambda _path: FakePdf()),
                 file_sha256=lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest(),
                 ASO_EXAM_DATE_WINDOW_DAYS=3,
+                _signed_date_difference_days=lambda _document_date, _aso_date: 0,
             )
             source_item = {"source": str(exam), "date": "14.01.2026", "row_index": 0, "ready": False}
             target_item = {
