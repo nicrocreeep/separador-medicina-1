@@ -16,6 +16,14 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
 5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
 
+## Atualização 2.3.4 — Associação manual fora da janela de 3 dias
+
+- A associação automática continua limitada à janela de até 3 dias antes/depois do ASO.
+- Na Central de Conferência, um PDF com data a mais de 3 dias pode ser anexado manualmente a um prontuário confirmado, mediante confirmação explícita do usuário.
+- A exceção fica destacada nas colunas **Status da associação por data** e **Documentos associados fora da janela de 3 dias** do relatório CSV.
+- A montagem manual de pacote a partir de ASO também permite selecionar laudos fora da janela, mas exige confirmação separada e registra a exceção.
+- A confirmação manual não altera a regra de associação automática nem libera documentos automaticamente.
+
 ## Atualização 2.3.3 — Reconhecimento de exames do checklist
 
 - Adicionada a categoria **Urina (acetona)** no checklist do ASO e na leitura dos laudos.
