@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from modules.manual_review import (
     _safe_package_target,
+    attach_pending_pdf,
     confirm_blocked_package,
     exclude_document,
     exclude_package,
@@ -96,6 +97,63 @@ class ManualReviewSafetyTests(unittest.TestCase):
             self.assertEqual(unresolved_count(analysis), 0)
             self.assertIn("EXCLUÍDO MANUALMENTE", row["Resultado"])
 
+    def test_attaching_document_to_confirmed_package_needs_no_extra_checkbox(self):
+        import hashlib
+
+        class FakePdf:
+            is_encrypted = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def __len__(self):
+                return 1
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / "ENTRADAS"
+            pending = root / "PENDENTES"
+            entry.mkdir()
+            pending.mkdir()
+            aso = entry / "aso.pdf"
+            exam = entry / "laudo.pdf"
+            aso.write_bytes(b"%PDF-aso")
+            exam.write_bytes(b"%PDF-laudo")
+            engine = SimpleNamespace(
+                ENTRY_DIR=entry,
+                PENDING_DIR=pending,
+                fitz=SimpleNamespace(open=lambda _path: FakePdf()),
+                file_sha256=lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                ASO_EXAM_DATE_WINDOW_DAYS=3,
+            )
+            source_item = {"source": str(exam), "date": "14.01.2026", "row_index": 0, "ready": False}
+            target_item = {
+                "is_upseg_group": True,
+                "aso_source": str(aso),
+                "employee": "COLABORADOR TESTE",
+                "folder_name": "COLABORADOR TESTE",
+                "date": "14.01.2026",
+                "attendance_type": "PERIÓDICO",
+                "ready": True,
+                "exam_sources": [str(aso)],
+                "source_files": [str(aso)],
+                "source_count": 1,
+                "unique_pages": 1,
+                "row_index": 1,
+            }
+            analysis = {
+                "items": [source_item, target_item],
+                "results": [{"Arquivo original": "laudo.pdf"}, {"Arquivo original": "aso.pdf"}],
+            }
+
+            attach_pending_pdf(analysis, 0, 1, engine)
+
+            self.assertEqual(source_item["manual_attached_to"], 1)
+            self.assertIn(str(exam.resolve()), target_item["source_files"])
+            self.assertEqual(target_item["source_count"], 2)
 
     def test_quantity_only_date_review_error_remains_resolvable_in_central(self):
         item = self._package(ready=False)
