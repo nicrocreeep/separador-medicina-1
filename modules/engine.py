@@ -2890,6 +2890,14 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "aso_candidates": [], "extract_aso_pages": [], "is_upseg_group": True,
             "source_files": [str(path)], "aso_source": "", "exam_sources": [],
             "source_count": 1, "unique_pages": len(info.get("pages", [])),
+            "manual_is_aso": False,
+            "manual_name": info.get("name") or "",
+            "manual_cpf": info.get("cpf") or "",
+            "manual_date": info.get("date") or "",
+            "manual_exam_keys": set(info.get("exam_keys", set())),
+            "manual_checklist_exam_keys": set(info.get("checklist_exam_keys", set())),
+            "manual_clinical_form": bool(info.get("clinical_form")),
+            "manual_visual_radiography_candidate": bool(info.get("visual_radiography_candidate")),
         })
 
     return items, consumed, ready_count, review_count, new_people, results, content_cache, document_info
@@ -3495,9 +3503,30 @@ def analyze_pdfs(progress_callback=None) -> dict:
         if status.startswith("CONFERIR"):
             review += 1
 
+        manual_is_aso = bool(
+            doc_type == "ASO"
+            or (aso_pages == 1 and not exam_keys and not clinical_form)
+        )
+        manual_aso_text = "\n".join(page for page in pages_text if page_is_aso(page)) if manual_is_aso else ""
+        manual_requested_exam_details = (
+            extract_aso_requested_exam_details(manual_aso_text)
+            if manual_is_aso else
+            {"available": False, "reliable": False, "state": "sem_lista", "keys": set(),
+             "unmapped": [], "labels": [], "reason": "Documento não é um ASO isolado."}
+        )
+        manual_date = document_date
+        manual_date_source = date_source
+        if manual_is_aso and not manual_date and analysis_pages:
+            manual_date, manual_date_source = extract_document_date("ASO", analysis_pages)
+        manual_checklist_exam_keys = _detect_checklist_exam_keys("\n".join(analysis_pages)) if analysis_pages else set()
+        manual_visual_radiography_candidate = bool(
+            not exam_keys and not clinical_form and analysis_pages
+            and _is_portal_radiograph_image_pdf(pdf, analysis_pages)
+        )
+
         row = {
             "Arquivo original": pdf.name,
-            "Tipo identificado": doc_type or "",
+            "Tipo identificado": doc_type or ("ASO (identificação parcial)" if manual_is_aso else ""),
             "Tipo de atendimento": attendance_type or "não identificado",
             "Origem do tipo de atendimento": attendance_source,
             "Critério de classificação": classification_reason,
@@ -3535,6 +3564,18 @@ def analyze_pdfs(progress_callback=None) -> dict:
             "attendance_type": attendance_type, "attendance_source": attendance_source,
             "row_index": len(results) - 1, "sha256": sha, "aso_candidates": aso_candidates, "extract_aso_pages": [],
             "exam_checklist": embedded_aso_checklist,
+            "manual_is_aso": manual_is_aso,
+            "manual_name": subject_name or "",
+            "manual_cpf": cpf_selected or cpf or "",
+            "manual_birth_date": _content_birth_date("\n".join(analysis_pages)) if analysis_pages else "",
+            "manual_date": manual_date or "",
+            "manual_date_source": manual_date_source or "",
+            "manual_attendance_type": attendance_type or "",
+            "manual_requested_exam_details": manual_requested_exam_details,
+            "manual_exam_keys": set(exam_keys),
+            "manual_checklist_exam_keys": set(manual_checklist_exam_keys),
+            "manual_clinical_form": bool(clinical_form),
+            "manual_visual_radiography_candidate": manual_visual_radiography_candidate,
         })
         if progress_callback:
             progress_callback(global_index / max(1, total_files) * 0.65,
