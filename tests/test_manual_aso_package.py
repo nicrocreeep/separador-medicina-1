@@ -11,7 +11,7 @@ except Exception:
     import fitz
 
 from modules import engine as core_engine
-from modules.manual_review import create_manual_package
+from modules.manual_review import create_manual_package, _date_outside_aso_window
 
 
 class ManualASOPackageTests(unittest.TestCase):
@@ -53,6 +53,8 @@ class ManualASOPackageTests(unittest.TestCase):
                 employee_root / attendance / date
             ),
             mask_cpf=lambda cpf: "***.***.***-**",
+            _signed_date_difference_days=core_engine._signed_date_difference_days,
+            ASO_EXAM_DATE_WINDOW_DAYS=5,
         )
 
     def test_manually_builds_package_from_unrecognized_aso_and_ready_individual_pdf(self):
@@ -118,6 +120,45 @@ class ManualASOPackageTests(unittest.TestCase):
             self.assertEqual(analysis["items"][1]["manual_attached_to"], package_index)
             self.assertEqual(analysis["results"][0]["Resultado"], "INCLUÍDO EM PACOTE MONTADO MANUALMENTE — COLABORADOR TESTE")
             self.assertEqual(analysis["results"][1]["Resultado"], "INCLUÍDO EM PACOTE MONTADO MANUALMENTE — COLABORADOR TESTE")
+
+
+    def test_manual_package_rejects_exam_more_than_five_days_from_aso(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            engine = self._fake_engine(root)
+            aso = self._make_pdf(engine.ENTRY_DIR / "aso.pdf", "ASO - COLABORADOR TESTE")
+            exam = self._make_pdf(engine.ENTRY_DIR / "hemograma.pdf", "HEMOGRAMA - COLABORADOR TESTE")
+            analysis = {
+                "items": [
+                    {
+                        "source": str(aso), "ready": False, "manual_is_aso": True,
+                        "manual_requested_exam_details": {"available": False, "reliable": False,
+                            "state": "sem_lista", "keys": set(), "labels": [], "unmapped": []},
+                        "row_index": 0,
+                    },
+                    {
+                        "source": str(exam), "ready": True, "manual_is_aso": False,
+                        "manual_date": "16.10.2026",
+                        "manual_exam_keys": {"HEMOGRAMA"},
+                        "manual_checklist_exam_keys": {"HEMOGRAMA"},
+                        "manual_clinical_form": False,
+                        "manual_visual_radiography_candidate": False,
+                        "row_index": 1,
+                    },
+                ],
+                "results": [{}, {}],
+            }
+
+            with self.assertRaisesRegex(ValueError, "7 dia"):
+                create_manual_package(
+                    analysis, 0, [1], "12345678901",
+                    "DEMISSIONAL", "09/10/2026", True, engine
+                )
+
+    def test_manual_date_window_accepts_five_days_and_rejects_six(self):
+        engine = self._fake_engine(Path(tempfile.mkdtemp()))
+        self.assertIsNone(_date_outside_aso_window("14.10.2026", "09.10.2026", engine))
+        self.assertEqual(_date_outside_aso_window("15.10.2026", "09.10.2026", engine), 6)
 
     def test_manual_package_requires_explicit_confirmation(self):
         with tempfile.TemporaryDirectory() as temp:
