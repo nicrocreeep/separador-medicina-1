@@ -520,6 +520,30 @@ def get_collaborator(cpf: str):
     with db_connect() as con:
         return con.execute("SELECT canonical_name FROM collaborators WHERE cpf=?", (cpf,)).fetchone()
 
+def search_collaborators(query: str, limit: int = 50) -> list[dict]:
+    """Pesquisa colaboradores no cadastro Benner para seleção manual na Central."""
+    term = str(query or "").strip()
+    if len(term) < 2:
+        return []
+    limit = max(1, min(int(limit), 100))
+    like = "%" + term + "%"
+    with db_connect() as con:
+        rows = con.execute(
+            """
+            SELECT DISTINCT c.cpf, c.canonical_name
+            FROM collaborators AS c
+            LEFT JOIN aliases AS a ON a.cpf = c.cpf
+            WHERE c.canonical_name LIKE ?
+               OR a.name_norm LIKE ?
+               OR c.cpf LIKE ?
+            ORDER BY c.canonical_name
+            LIMIT ?
+            """,
+            (like, like.upper(), "%" + digits_only(term) + "%", limit),
+        ).fetchall()
+    return [{"cpf": row[0], "name": row[1]} for row in rows if row and row[0] and row[1]]
+
+
 def get_known_cpf_set():
     with db_connect() as con:
         return {r[0] for r in con.execute("SELECT cpf FROM collaborators")}
@@ -2446,7 +2470,8 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         for supporting_doc in document_info.values():
             if supporting_doc.get("error") or supporting_doc.get("is_aso"):
                 continue
-            if supporting_doc.get("date") != anchor_date:
+            supporting_delta = _signed_date_difference_days(supporting_doc.get("date", ""), anchor_date)
+            if supporting_delta is None or abs(supporting_delta) > ASO_EXAM_DATE_WINDOW_DAYS:
                 continue
             if not supporting_doc.get("birth_date"):
                 continue
@@ -2870,7 +2895,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
     return items, consumed, ready_count, review_count, new_people, results, content_cache, document_info
 
 def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> None:
-    """Aplica confirmações explícitas do usuário para laudos com diferença exata de 1 dia."""
+    """Aplica confirmações explícitas para exames até cinco dias do ASO quando falta evidência forte de identidade."""
     items = analysis.get("items", [])
     results = analysis.get("results", [])
     for item_index, item in enumerate(items):
@@ -2889,13 +2914,13 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
             item["ready"] = True
             item["date_review_required"] = False
             row["Resultado"] = "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — divergência de data aceita manualmente"
-            row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de 1 dia"
+            row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de até 5 dias"
             row["Destino final"] = (
                 f"PRONTUARIO + ASO — {item.get('employee', '')} / "
                 f"{item.get('attendance_type', '')} / {item.get('date', '')}"
             )
             previous_uncertain = row.get("Correspondências para conferência", "")
-            approval_note = "Associação do(s) laudo(s) com diferença de 1 dia confirmada manualmente pelo usuário."
+            approval_note = "Associação do(s) laudo(s) com diferença de até 5 dias confirmada manualmente pelo usuário."
             row["Correspondências para conferência"] = "; ".join(
                 value for value in (previous_uncertain, approval_note) if value
             )
@@ -2906,7 +2931,7 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
                 reason = "A data foi confirmada, mas existem outros bloqueios: " + "; ".join(base_errors)
                 row["Resultado"] = "CONFERIR — " + reason
             else:
-                row["Resultado"] = "CONFERIR — associação com diferença de 1 dia aguardando confirmação manual"
+                row["Resultado"] = "CONFERIR — associação com diferença de até 5 dias aguardando confirmação manual"
             row["Status da associação por data"] = "AGUARDANDO CONFIRMAÇÃO MANUAL"
             row["Destino final"] = "PENDENTES_CONFERENCIA"
 
