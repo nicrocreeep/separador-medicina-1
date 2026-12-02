@@ -127,6 +127,37 @@ def _item_single_pdf(item: dict, engine) -> Path:
     return _safe_pdf_path(str(raw_path), engine)
 
 
+def _manual_attachable_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
+    """PDFs individuais ainda disponíveis nesta execução, inclusive os prontos para movimento individual."""
+    result = []
+    seen = set()
+    for index, item in enumerate(analysis.get("items", [])):
+        if (
+            item.get("manual_is_aso")
+            or item.get("manual_excluded")
+            or item.get("manual_attached_to") is not None
+        ):
+            continue
+        # Não ofereça um pacote UPSEG já composto como se fosse um laudo individual.
+        if item.get("is_upseg_group") and item.get("aso_source"):
+            continue
+        raw_path = item.get("source")
+        if not raw_path:
+            source_files = item.get("source_files", [])
+            raw_path = source_files[0] if len(source_files) == 1 else None
+        if not raw_path:
+            continue
+        try:
+            path = _safe_pdf_path(str(raw_path), engine)
+        except Exception:
+            continue
+        if str(path) in seen:
+            continue
+        seen.add(str(path))
+        result.append((index, item, path))
+    return result
+
+
 def _blocked_packages(analysis: dict) -> list[tuple[int, dict, dict]]:
     result = []
     for index, item in enumerate(analysis.get("items", [])):
@@ -451,7 +482,7 @@ def create_manual_package(
         doc_item = items[doc_index]
         if (
             doc_index == aso_index
-            or doc_item.get("ready")
+            or (doc_item.get("is_upseg_group") and doc_item.get("aso_source"))
             or doc_item.get("manual_is_aso")
             or doc_item.get("manual_attached_to") is not None
             or doc_item.get("manual_excluded")
@@ -599,6 +630,7 @@ def _quantity_blocked(item: dict, row: dict) -> bool:
 def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
     manual_asos = _manual_aso_documents(analysis, engine)
     pending = _pending_documents(analysis, engine)
+    attachable_documents = _manual_attachable_documents(analysis, engine)
     targets = _package_targets(analysis)
     blocked = _blocked_packages(analysis)
     unresolved = unresolved_count(analysis)
@@ -679,7 +711,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 key=f"manual_date_{run_id}_{selected_aso_index}",
             )
             available_exam_docs = [
-                (index, item, path) for index, item, path in pending
+                (index, item, path) for index, item, path in attachable_documents
                 if index != selected_aso_index and not item.get("manual_is_aso")
             ]
             if available_exam_docs:
@@ -695,7 +727,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 )
             else:
                 selected_document_indices = []
-                st.warning("Não há laudos isolados disponíveis para selecionar neste lote.")
+                st.warning("Não há PDFs individuais disponíveis para selecionar neste lote.")
 
             manual_confirmed = st.checkbox(
                 "Conferi visualmente o ASO e os laudos e confirmo que pertencem a este funcionário e atendimento.",
