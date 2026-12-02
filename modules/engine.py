@@ -2733,10 +2733,14 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         required_date_review = bool(date_review_candidates)
         if required_date_review:
             errors.append(
-                f"{len(date_review_candidates)} laudo(s) com diferença de 1 dia exigem confirmação manual da associação"
+                f"{len(date_review_candidates)} laudo(s) com diferença de até 5 dias exigem confirmação manual da associação"
             )
+        non_quantity_base_errors = [
+            error for error in base_errors
+            if "quantidade suficiente de laudos distintos" not in normalize_text(error)
+        ]
         can_be_ready_after_date_review = (
-            not base_errors
+            not non_quantity_base_errors
             and bool(employee and folder_name and date_display and attendance_type and unique_exam_paths)
         )
 
@@ -2920,20 +2924,29 @@ def apply_date_review_approvals(analysis: dict, approvals: dict[int, bool]) -> N
         row = results[int(row_index)]
         base_errors = list(item.get("date_review_base_errors", []))
         can_be_ready = bool(item.get("can_be_ready_after_date_review"))
-        if approved and can_be_ready and not base_errors:
-            item["ready"] = True
+        if approved and can_be_ready and not non_quantity_base_errors:
             item["date_review_required"] = False
-            row["Resultado"] = "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — divergência de data aceita manualmente"
             row["Status da associação por data"] = "CONFIRMADA MANUALMENTE — diferença de até 5 dias"
-            row["Destino final"] = (
-                f"PRONTUARIO + ASO — {item.get('employee', '')} / "
-                f"{item.get('attendance_type', '')} / {item.get('date', '')}"
-            )
             previous_uncertain = row.get("Correspondências para conferência", "")
             approval_note = "Associação do(s) laudo(s) com diferença de até 5 dias confirmada manualmente pelo usuário."
             row["Correspondências para conferência"] = "; ".join(
                 value for value in (previous_uncertain, approval_note) if value
             )
+            if base_errors:
+                # A data foi resolvida, mas a Central deve resolver separadamente
+                # a quantidade mínima. Assim o usuário pode anexar outro laudo
+                # ou confirmar manualmente um pacote com somente esse bloqueio.
+                item["ready"] = False
+                reason = "; ".join(base_errors)
+                row["Resultado"] = "CONFERIR — " + reason
+                row["Destino final"] = "CENTRAL DE CONFERÊNCIA — QUANTIDADE DE LAUDOS"
+            else:
+                item["ready"] = True
+                row["Resultado"] = "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — divergência de data aceita manualmente"
+                row["Destino final"] = (
+                    f"PRONTUARIO + ASO — {item.get('employee', '')} / "
+                    f"{item.get('attendance_type', '')} / {item.get('date', '')}"
+                )
         else:
             item["ready"] = False
             item["date_review_required"] = True
