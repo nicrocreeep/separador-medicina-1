@@ -253,7 +253,9 @@ def attach_pending_pdf(
     source_index: int,
     target_index: int,
     engine,
+    confirm_outside_window: bool = False,
 ) -> None:
+    """Anexa um PDF à mão; datas fora da janela exigem confirmação explícita e ficam registradas."""
     items = analysis.get("items", [])
     results = analysis.get("results", [])
     source_item = items[source_index]
@@ -277,11 +279,14 @@ def attach_pending_pdf(
     source_date = source_item.get("manual_date") or source_item.get("date") or ""
     target_date = target_item.get("date") or ""
     outside_delta = _date_outside_aso_window(source_date, target_date, engine)
-    if outside_delta is not None:
+    if outside_delta is not None and not confirm_outside_window:
+        direction = "depois" if outside_delta > 0 else "antes"
         raise ValueError(
-            f"A data do documento está {abs(outside_delta)} dia(s) distante do ASO. "
-            f"A Central só permite associar exames dentro da janela de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias."
+            f"A data do documento está {abs(outside_delta)} dia(s) {direction} da data do ASO, "
+            f"fora da janela automática de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias. "
+            "Para anexar mesmo assim, confirme a exceção de data na Central."
         )
+
     target_sources = [Path(value).resolve() for value in target_item.get("source_files", [])]
     if source_path in target_sources:
         raise ValueError("Este PDF já faz parte do prontuário selecionado.")
@@ -326,48 +331,100 @@ def attach_pending_pdf(
     import hashlib
     target_item["sha256"] = hashlib.sha256(digest.encode("utf-8")).hexdigest()
 
+    attachment = {
+        "filename": source_path.name,
+        "path": str(source_path),
+        "confirmed_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+        "pages": page_count,
+        "outside_date_window": outside_delta is not None,
+        "date_delta_days": outside_delta,
+    }
+    target_item["manual_attachments"] = list(target_item.get("manual_attachments", []))
+    target_item["manual_attachments"].append(attachment)
+
+    date_exceptions = list(target_item.get("manual_date_window_exceptions", []))
+    exception_label = ""
+    if outside_delta is not None:
+        direction = "depois" if outside_delta > 0 else "antes"
+        exception_label = f"{source_path.name} ({abs(outside_delta)} dia(s) {direction} do ASO)"
+        exception = {
+            "filename": source_path.name,
+            "path": str(source_path),
+            "document_date": str(source_date),
+            "aso_date": str(target_date),
+            "delta_days": outside_delta,
+            "confirmed_at": attachment["confirmed_at"],
+            "confirmed_manually": True,
+        }
+        date_exceptions.append(exception)
+        target_item["manual_date_window_exceptions"] = date_exceptions
+        target_row["Documentos associados fora da janela de 3 dias"] = " | ".join(
+            f"{entry['filename']} ({abs(int(entry['delta_days']))} dia(s) "
+            f"{'depois' if int(entry['delta_days']) > 0 else 'antes'} do ASO)"
+            for entry in date_exceptions
+        )
+        target_row["Status da associação por data"] = (
+            f"EXCEÇÃO MANUAL CONFIRMADA — {len(date_exceptions)} documento(s) fora da janela de 3 dias"
+        )
+    else:
+        target_row.setdefault("Documentos associados fora da janela de 3 dias", "Nenhum")
+
     target_row["Arquivos originais do pacote"] = " | ".join(Path(value).name for value in source_files)
     target_row["PDFs originais consolidados"] = len(exam_sources)
     target_row["Páginas analisadas"] = int(target_row.get("Páginas analisadas", 0) or 0) + page_count
     current_note = str(target_row.get("Correspondências para conferência", "") or "").strip()
     note = f"Documento anexado manualmente na Central: {source_path.name}"
+    if outside_delta is not None:
+        note += (
+            f" — EXCEÇÃO DE DATA: {abs(outside_delta)} dia(s) {('depois' if outside_delta > 0 else 'antes')} "
+            "do ASO, confirmada manualmente"
+        )
     target_row["Correspondências para conferência"] = "; ".join(
         value for value in (current_note, note) if value
     )
-    target_item["manual_attachments"] = list(target_item.get("manual_attachments", []))
-    target_item["manual_attachments"].append({
-        "filename": source_path.name,
-        "path": str(source_path),
-        "confirmed_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
-        "pages": page_count,
-    })
 
     # Se o único bloqueio era a quantidade mínima de dois PDFs de laudo,
     # o segundo PDF agora libera o pacote. O checklist continua mostrando
     # eventuais exames ainda não localizados.
     if not target_item.get("ready") and len(exam_sources) >= 2:
         target_item["ready"] = True
-    target_row["Resultado"] = (
-        "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — documento anexado manualmente na Central"
+    ready_prefix = (
+        "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO"
         if target_item.get("ready")
         else "CONFERIR — documento anexado, mas o pacote ainda tem outro bloqueio"
     )
+    if outside_delta is not None and target_item.get("ready"):
+        target_row["Resultado"] = ready_prefix + " — COM EXCEÇÃO MANUAL DE DATA"
+    else:
+        target_row["Resultado"] = (
+            ready_prefix + " — documento anexado manualmente na Central"
+            if target_item.get("ready") else ready_prefix
+        )
     target_row["Destino final"] = (
         f"PRONTUARIO + ASO — {target_item.get('employee', '')} / "
         f"{target_item.get('attendance_type', '')} / {target_item.get('date', '')}"
     )
 
     source_item["manual_attached_to"] = int(target_index)
-    source_item["manual_attachment_note"] = {"filename": source_path.name}
+    source_item["manual_attachment_note"] = {
+        "filename": source_path.name,
+        "outside_date_window": outside_delta is not None,
+        "date_delta_days": outside_delta,
+    }
     source_row["Resultado"] = (
         f"ANEXADO MANUALMENTE AO PRONTUÁRIO DE {target_item.get('employee', '')}"
+        + (f" — EXCEÇÃO DE DATA CONFIRMADA ({abs(outside_delta)} DIAS)" if outside_delta is not None else "")
     )
     source_row["Destino final"] = (
         f"Incluído no prontuário de {target_item.get('employee', '')} — "
         f"{target_item.get('attendance_type', '')} — {target_item.get('date', '')}"
     )
+    if outside_delta is not None:
+        source_row["Status da associação por data"] = (
+            f"EXCEÇÃO MANUAL CONFIRMADA — exame a {abs(outside_delta)} dia(s) do ASO"
+        )
+        source_row["Documentos associados fora da janela de 3 dias"] = exception_label
     _update_analysis_counts(analysis)
-
 
 def exclude_document(analysis: dict, source_index: int, engine) -> None:
     """Exclui um PDF isolado somente do lote temporário; não apaga o original do computador."""
@@ -452,8 +509,9 @@ def create_manual_package(
     aso_date: str,
     confirmed: bool,
     engine,
+    confirm_outside_window: bool = False,
 ) -> int:
-    """Monta um pacote UPSEG a partir de um ASO e dos laudos selecionados na Central."""
+    """Monta um pacote UPSEG; laudos fora da janela exigem exceção manual explícita."""
     if not confirmed:
         raise ValueError("Confirme que conferiu o ASO, o funcionário, o atendimento e os laudos.")
     if not employee_cpf:
@@ -496,6 +554,7 @@ def create_manual_package(
     aso_path = _item_single_pdf(aso_item, engine)
     selected_doc_paths = []
     selected_doc_items = []
+    manual_date_exceptions = []
     for doc_index in dict.fromkeys(int(value) for value in exam_document_indices):
         if doc_index < 0 or doc_index >= len(items):
             raise ValueError("Um dos documentos selecionados não existe mais nesta análise.")
@@ -512,10 +571,21 @@ def create_manual_package(
         document_date = doc_item.get("manual_date") or doc_item.get("date") or ""
         outside_delta = _date_outside_aso_window(document_date, date_display, engine)
         if outside_delta is not None:
-            raise ValueError(
-                f"O documento {doc_path.name} está {abs(outside_delta)} dia(s) distante do ASO. "
-                f"Não pode entrar no mesmo prontuário: o limite é de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias."
-            )
+            if not confirm_outside_window:
+                direction = "depois" if outside_delta > 0 else "antes"
+                raise ValueError(
+                    f"O documento {doc_path.name} está {abs(outside_delta)} dia(s) {direction} do ASO, "
+                    f"fora da janela automática de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias. "
+                    "Confirme a exceção de data na Central para incluí-lo manualmente."
+                )
+            manual_date_exceptions.append({
+                "filename": doc_path.name,
+                "path": str(doc_path.resolve()),
+                "document_date": str(document_date),
+                "aso_date": date_display,
+                "delta_days": outside_delta,
+                "confirmed_manually": True,
+            })
         if doc_path == aso_path:
             raise ValueError("O ASO não pode ser incluído novamente como laudo.")
         if doc_path not in selected_doc_paths:
@@ -562,6 +632,11 @@ def create_manual_package(
     found = "; ".join(checklist.get("found", []))
     missing = "; ".join(checklist.get("missing", []))
     uncertain = "; ".join(checklist.get("uncertain", []))
+    date_exception_labels = [
+        f"{entry['filename']} ({abs(int(entry['delta_days']))} dia(s) "
+        f"{'depois' if int(entry['delta_days']) > 0 else 'antes'} do ASO)"
+        for entry in manual_date_exceptions
+    ]
     all_exam_keys = set()
     for _doc_index, doc_item in selected_doc_items:
         all_exam_keys.update(set(doc_item.get("manual_exam_keys", set())))
@@ -590,11 +665,22 @@ def create_manual_package(
         "Exames não localizados": missing,
         "Correspondências para conferência": uncertain,
         "Status da conferência de exames": checklist.get("summary", "Checklist não disponível."),
-        "Status da associação por data": "PACOTE MONTADO MANUALMENTE — datas revisadas pelo usuário",
-        "Resultado": "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — PACOTE MONTADO MANUALMENTE",
+        "Status da associação por data": (
+            "PACOTE MONTADO MANUALMENTE — EXCEÇÃO DE DATA CONFIRMADA"
+            if manual_date_exceptions else
+            "PACOTE MONTADO MANUALMENTE — datas revisadas pelo usuário"
+        ),
+        "Documentos associados fora da janela de 3 dias": " | ".join(date_exception_labels) if date_exception_labels else "Nenhum",
+        "Resultado": (
+            "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — PACOTE MONTADO MANUALMENTE"
+            + (" — CONTÉM EXAME(S) FORA DA JANELA DE 3 DIAS" if manual_date_exceptions else "")
+        ),
         "Destino final": f"{prontuario_dest} + {aso_dest}",
         "Pacote criado manualmente": "SIM",
-        "Justificativa manual": "ASO e laudos visualizados e selecionados na Central.",
+        "Justificativa manual": (
+            "ASO e laudos visualizados e selecionados na Central."
+            + (" O usuário confirmou explicitamente a inclusão de exame(s) fora da janela automática de 3 dias." if manual_date_exceptions else "")
+        ),
     }
     results.append(row)
     package_item = {
@@ -620,6 +706,7 @@ def create_manual_package(
         "unique_pages": total_exam_pages,
         "manual_package_approved": True,
         "manual_package_note": "Montado manualmente após visualização e confirmação do usuário.",
+        "manual_date_window_exceptions": manual_date_exceptions,
     }
     items.append(package_item)
 
@@ -635,6 +722,20 @@ def create_manual_package(
         child_row["Destino final"] = (
             f"Incluído no prontuário de {employee} — {attendance_type} — {date_display}"
         )
+        child_exception = next(
+            (entry for entry in manual_date_exceptions if Path(entry["path"]).resolve() == Path(child.get("source", "")).resolve()),
+            None,
+        )
+        if child_exception:
+            delta = int(child_exception["delta_days"])
+            child_row["Status da associação por data"] = (
+                f"EXCEÇÃO MANUAL CONFIRMADA — exame a {abs(delta)} dia(s) "
+                f"{'depois' if delta > 0 else 'antes'} do ASO"
+            )
+            child_row["Documentos associados fora da janela de 3 dias"] = (
+                f"{child_exception['filename']} ({abs(delta)} dia(s) "
+                f"{'depois' if delta > 0 else 'antes'} do ASO)"
+            )
 
     _update_analysis_counts(analysis)
     return new_index
@@ -739,28 +840,35 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
             )
             date_eligible_exam_docs = []
             date_outside_exam_docs = []
+            available_exam_docs = []
             for index, item, path in attachable_documents:
                 if index == selected_aso_index or item.get("manual_is_aso"):
                     continue
                 document_date = item.get("manual_date") or item.get("date") or ""
                 outside_delta = _date_outside_aso_window(document_date, selected_date, engine)
+                entry = (index, item, path, outside_delta)
+                available_exam_docs.append(entry)
                 if outside_delta is not None:
-                    date_outside_exam_docs.append((index, item, path, outside_delta))
+                    date_outside_exam_docs.append(entry)
                 else:
-                    date_eligible_exam_docs.append((index, item, path))
-            available_exam_docs = date_eligible_exam_docs
+                    date_eligible_exam_docs.append(entry)
             if date_outside_exam_docs:
                 st.warning(
-                    f"{len(date_outside_exam_docs)} documento(s) não aparecem na seleção porque a data legível "
-                    f"fica a mais de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias do ASO. Eles não podem ser associados a este atendimento."
+                    f"{len(date_outside_exam_docs)} documento(s) têm data a mais de "
+                    f"{engine.ASO_EXAM_DATE_WINDOW_DAYS} dias do ASO. Eles agora aparecem na seleção para "
+                    "associação manual, mas exigem confirmação específica e ficarão destacados no relatório."
                 )
             if available_exam_docs:
                 document_labels = {
                     index: (
                         f"{path.name} — {analysis['results'][int(item['row_index'])].get('Colaborador') or item.get('manual_name') or 'identidade não confirmada'}"
                         + (f" — data {item.get('manual_date') or item.get('date')}" if item.get('manual_date') or item.get('date') else " — data não lida")
+                        + (
+                            f" — FORA DA JANELA ({abs(outside_delta)} dias {'depois' if outside_delta > 0 else 'antes'} do ASO)"
+                            if outside_delta is not None else ""
+                        )
                     )
-                    for index, item, path in available_exam_docs
+                    for index, item, path, outside_delta in available_exam_docs
                 }
                 selected_document_indices = st.multiselect(
                     "Laudos/documentos que pertencem a este prontuário",
@@ -772,6 +880,22 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 selected_document_indices = []
                 st.warning("Não há PDFs individuais disponíveis para selecionar neste lote.")
 
+            selected_index_set = {int(value) for value in selected_document_indices}
+            selected_outside_documents = [
+                entry for entry in date_outside_exam_docs if entry[0] in selected_index_set
+            ]
+            outside_date_confirmed = not selected_outside_documents
+            if selected_outside_documents:
+                selected_outside_labels = [
+                    f"{entry[2].name}: {abs(int(entry[3]))} dia(s) {'depois' if entry[3] > 0 else 'antes'} do ASO"
+                    for entry in selected_outside_documents
+                ]
+                st.warning("Exceção manual selecionada: " + " | ".join(selected_outside_labels))
+                outside_date_confirmed = st.checkbox(
+                    "Confirmo que conferi esses laudos e que eles pertencem ao mesmo atendimento, apesar de estarem fora da janela de 3 dias.",
+                    key=f"manual_build_outside_date_confirm_{run_id}_{selected_aso_index}",
+                )
+
             manual_confirmed = st.checkbox(
                 "Conferi visualmente o ASO e os laudos e confirmo que pertencem a este funcionário e atendimento.",
                 key=f"manual_build_confirm_{run_id}_{selected_aso_index}",
@@ -781,6 +905,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 type="primary",
                 key=f"manual_build_create_{run_id}_{selected_aso_index}",
                 use_container_width=True,
+                disabled=bool(selected_outside_documents) and not outside_date_confirmed,
             ):
                 try:
                     create_manual_package(
@@ -792,6 +917,7 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                         selected_date,
                         manual_confirmed,
                         engine,
+                        confirm_outside_window=outside_date_confirmed,
                     )
                     st.success(
                         f"Pacote manual criado para {selected_collaborator['name']}. "
@@ -851,17 +977,44 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                             format_func=lambda value: target_labels[value],
                             key=f"manual_target_{run_id}_{source_index}",
                         )
+                        selected_target_item = analysis["items"][int(target_index)]
+                        source_date = source_item.get("manual_date") or source_item.get("date") or ""
+                        target_date = selected_target_item.get("date") or ""
+                        outside_delta = _date_outside_aso_window(source_date, target_date, engine)
+                        outside_date_confirmed = outside_delta is None
+                        if outside_delta is not None:
+                            direction = "depois" if outside_delta > 0 else "antes"
+                            st.warning(
+                                f"Este exame tem data {abs(outside_delta)} dia(s) {direction} do ASO. "
+                                "A regra automática de 3 dias continua ativa; a Central permite esta exceção "
+                                "somente com sua confirmação e vai destacá-la no relatório."
+                            )
+                            outside_date_confirmed = st.checkbox(
+                                "Confirmo que este exame pertence ao mesmo atendimento, apesar da diferença de data.",
+                                key=f"manual_attach_outside_window_confirm_{run_id}_{source_index}_{target_index}",
+                            )
                         if st.button(
                             "JUNTAR AO PRONTUÁRIO",
                             type="primary",
                             key=f"manual_attach_{run_id}_{source_index}",
                             use_container_width=True,
+                            disabled=outside_delta is not None and not outside_date_confirmed,
                         ):
                             try:
                                 attach_pending_pdf(
-                                    analysis, source_index, int(target_index), engine
+                                    analysis,
+                                    source_index,
+                                    int(target_index),
+                                    engine,
+                                    confirm_outside_window=outside_date_confirmed,
                                 )
-                                st.success("Documento anexado. Ele será incorporado ao prontuário no ZIP final.")
+                                if outside_delta is not None:
+                                    st.success(
+                                        f"Documento anexado com exceção manual de data ({abs(outside_delta)} dias). "
+                                        "A ocorrência ficará destacada no relatório CSV."
+                                    )
+                                else:
+                                    st.success("Documento anexado. Ele será incorporado ao prontuário no ZIP final.")
                                 st.rerun()
                             except Exception as exc:
                                 st.error(str(exc))
