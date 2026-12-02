@@ -1,0 +1,29 @@
+# Atualização 2.3.1
+
+A versão 2.3.1 ajusta a janela entre ASO e exames de cinco para três dias.
+
+- Configuração central: `ASO_EXAM_DATE_WINDOW_DAYS = 3`.
+- Associação automática: máximo de 3 dias para antes/depois do ASO.
+- Central de Conferência: solicita confirmação manual apenas para divergências dentro dos 3 dias.
+- Montagem manual: bloqueia documentos com data legível a 4 dias ou mais do ASO.
+- A data de referência da pasta continua sendo a data do ASO.
+
+Arquivos alterados:
+- modules/engine.py
+- modules/manual_review.py
+- app.py
+- tests/test_aso_date_window.py
+- tests/test_manual_aso_package.py
+- README.md
+
+Arquivo novo:
+- CHANGELOG_2.3.1.md
+
+Após o Streamlit Cloud atualizar, confira o cabeçalho **Organizador Medicina Web 2.3.1**.
+
+Teste primeiro com PDFs fictícios ou anonimizados:
+1. ASO em 09/10 e exame em 10/10: associação permitida.
+2. ASO em 09/10 e exame em 12/10: limite de 3 dias, associação permitida.
+3. ASO em 09/10 e exame em 13/10: 4 dias, não pode ser associado ao mesmo atendimento.
+4. Teste também a mesma regra com exame anterior à data do ASO.
+5. Verifique que a Central continua exigindo revisão quando a identidade não está suficientemente confirmada.
