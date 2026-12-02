@@ -1,4 +1,4 @@
-# Organizador Medicina Web 2.3.1
+# Organizador Medicina Web 2.3.2
 
 Aplicação Streamlit para leitura de documentos ocupacionais, importação da base Benner, agrupamento de pacotes UPSEG, conferência manual e geração de dossiês.
 
@@ -15,6 +15,13 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
    - Exclua o item do lote.
 5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
+
+## Atualização 2.3.2 — Central de Conferência mais direta
+
+- Removidos os quadradinhos de confirmação imediatamente antes de **JUNTAR AO PRONTUÁRIO** e **EXCLUIR DOCUMENTO DO LOTE**.
+- Os dois botões executam a ação diretamente após o clique.
+- Anexar continua validando prontuário de destino, identidade, janela de três dias e duplicidade.
+- Excluir retira somente a cópia temporária enviada ao aplicativo; não apaga o arquivo original do computador.
 
 ## Atualização 2.3.1 — Associação por data e montagem manual
 
