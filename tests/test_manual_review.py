@@ -11,6 +11,7 @@ from modules.manual_review import (
     exclude_document,
     exclude_package,
     unresolved_count,
+    _quantity_blocked,
 )
 
 
@@ -94,6 +95,18 @@ class ManualReviewSafetyTests(unittest.TestCase):
             self.assertTrue(pdf.exists(), "A cópia não deve ser apagada antes da confirmação final.")
             self.assertEqual(unresolved_count(analysis), 0)
             self.assertIn("EXCLUÍDO MANUALMENTE", row["Resultado"])
+
+
+    def test_quantity_only_date_review_error_remains_resolvable_in_central(self):
+        item = self._package(ready=False)
+        item["date_review_required"] = False
+        item["date_review_approved"] = True
+        item["date_review_base_errors"] = [
+            "Não há quantidade suficiente de laudos distintos para montar o prontuário"
+        ]
+        row = {"Resultado": "CONFERIR — Não há quantidade suficiente de laudos distintos para montar o prontuário"}
+        self.assertTrue(_safe_package_target(item, row))
+        self.assertTrue(_quantity_blocked(item, row))
 
     def test_manual_release_requires_explicit_confirmation(self):
         item = self._package(ready=False)
