@@ -30,6 +30,41 @@ class ASODateWindowTests(unittest.TestCase):
         self.assertFalse(_within_aso_exam_date_window("data ilegível", "2026-10-09"))
         self.assertFalse(_within_aso_exam_date_window("2026-10-10", ""))
 
+
+    def test_date_approval_resolves_window_but_leaves_quantity_only_block_for_central(self):
+        item = {
+            "date_review_candidates": [{
+                "filename": "hemograma.pdf",
+                "exam_date": "2026-10-10",
+                "aso_date": "2026-10-09",
+                "delta_days": 1,
+            }],
+            "date_review_required": True,
+            "date_review_approved": False,
+            "date_review_base_errors": [
+                "Não há quantidade suficiente de laudos distintos para montar o prontuário"
+            ],
+            "can_be_ready_after_date_review": True,
+            "ready": False,
+            "employee": "COLABORADOR TESTE",
+            "attendance_type": "DEMISSIONAL",
+            "date": "09.10.2026",
+        }
+        row = {
+            "Resultado": "CONFERIR — associação com diferença de até 5 dias aguardando confirmação manual",
+            "Correspondências para conferência": "",
+        }
+        analysis = {"items": [item], "results": [row]}
+
+        from modules.engine import apply_date_review_approvals
+        apply_date_review_approvals(analysis, {0: True})
+
+        self.assertFalse(item["date_review_required"])
+        self.assertTrue(item["date_review_approved"])
+        self.assertFalse(item["ready"])
+        self.assertIn("quantidade suficiente de laudos distintos", row["Resultado"].casefold())
+        self.assertIn("CONFIRMADA MANUALMENTE", row["Status da associação por data"])
+
     def test_identical_asos_are_one_anchor_and_duplicate_path_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
