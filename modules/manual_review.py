@@ -17,6 +17,16 @@ def _safe_pdf_path(raw_path: str, engine) -> Path:
     return path
 
 
+def _date_outside_aso_window(document_date: str, aso_date: str, engine) -> int | None:
+    """Retorna o desvio em dias quando o exame está fora da janela de 5 dias."""
+    if not document_date or not aso_date:
+        return None
+    delta = engine._signed_date_difference_days(str(document_date), str(aso_date))
+    if delta is None or abs(delta) <= engine.ASO_EXAM_DATE_WINDOW_DAYS:
+        return None
+    return delta
+
+
 def _pdf_page_count(path: Path, engine) -> int:
     if engine.fitz is None:
         raise RuntimeError("O visualizador de PDF não está disponível neste ambiente.")
@@ -262,6 +272,14 @@ def attach_pending_pdf(
         raise ValueError("Não foi possível localizar o PDF original desta pendência.")
 
     source_path = _safe_pdf_path(str(raw_path), engine)
+    source_date = source_item.get("manual_date") or source_item.get("date") or ""
+    target_date = target_item.get("date") or ""
+    outside_delta = _date_outside_aso_window(source_date, target_date, engine)
+    if outside_delta is not None:
+        raise ValueError(
+            f"A data do documento está {abs(outside_delta)} dia(s) distante do ASO. "
+            f"A Central só permite associar exames dentro da janela de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias."
+        )
     target_sources = [Path(value).resolve() for value in target_item.get("source_files", [])]
     if source_path in target_sources:
         raise ValueError("Este PDF já faz parte do prontuário selecionado.")
@@ -489,6 +507,13 @@ def create_manual_package(
         ):
             raise ValueError("Um dos documentos selecionados não está disponível para associação manual.")
         doc_path = _item_single_pdf(doc_item, engine)
+        document_date = doc_item.get("manual_date") or doc_item.get("date") or ""
+        outside_delta = _date_outside_aso_window(document_date, date_display, engine)
+        if outside_delta is not None:
+            raise ValueError(
+                f"O documento {doc_path.name} está {abs(outside_delta)} dia(s) distante do ASO. "
+                f"Não pode entrar no mesmo prontuário: o limite é de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias."
+            )
         if doc_path == aso_path:
             raise ValueError("O ASO não pode ser incluído novamente como laudo.")
         if doc_path not in selected_doc_paths:
