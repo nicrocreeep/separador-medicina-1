@@ -3312,6 +3312,13 @@ def analyze_pdfs(progress_callback=None) -> dict:
         embedded_aso_checklist = None
         sha = file_sha256(pdf)
         read_method = "Não lido"
+        pages_text = []
+        analysis_pages = []
+        subject_name = ""
+        subject_reason = ""
+        cpf_selected = None
+        exam_keys = set()
+        clinical_form = False
 
         try:
             if str(pdf) in content_cache and not isinstance(content_cache[str(pdf)], Exception):
