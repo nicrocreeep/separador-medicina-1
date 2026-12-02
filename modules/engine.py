@@ -527,6 +527,8 @@ def search_collaborators(query: str, limit: int = 50) -> list[dict]:
         return []
     limit = max(1, min(int(limit), 100))
     like = "%" + term + "%"
+    normalized_like = "%" + normalize_text(term) + "%"
+    cpf_like = "%" + digits_only(term) + "%"
     with db_connect() as con:
         rows = con.execute(
             """
@@ -539,7 +541,7 @@ def search_collaborators(query: str, limit: int = 50) -> list[dict]:
             ORDER BY c.canonical_name
             LIMIT ?
             """,
-            (like, like.upper(), "%" + digits_only(term) + "%", limit),
+            (like, normalized_like, cpf_like, limit),
         ).fetchall()
     return [{"cpf": row[0], "name": row[1]} for row in rows if row and row[0] and row[1]]
 
