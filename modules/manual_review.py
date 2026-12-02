@@ -741,13 +741,29 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                 value=str(aso_item.get("manual_date") or ""),
                 key=f"manual_date_{run_id}_{selected_aso_index}",
             )
-            available_exam_docs = [
-                (index, item, path) for index, item, path in attachable_documents
-                if index != selected_aso_index and not item.get("manual_is_aso")
-            ]
+            date_eligible_exam_docs = []
+            date_outside_exam_docs = []
+            for index, item, path in attachable_documents:
+                if index == selected_aso_index or item.get("manual_is_aso"):
+                    continue
+                document_date = item.get("manual_date") or item.get("date") or ""
+                outside_delta = _date_outside_aso_window(document_date, selected_date, engine)
+                if outside_delta is not None:
+                    date_outside_exam_docs.append((index, item, path, outside_delta))
+                else:
+                    date_eligible_exam_docs.append((index, item, path))
+            available_exam_docs = date_eligible_exam_docs
+            if date_outside_exam_docs:
+                st.warning(
+                    f"{len(date_outside_exam_docs)} documento(s) não aparecem na seleção porque a data legível "
+                    f"fica a mais de {engine.ASO_EXAM_DATE_WINDOW_DAYS} dias do ASO. Eles não podem ser associados a este atendimento."
+                )
             if available_exam_docs:
                 document_labels = {
-                    index: f"{path.name} — {analysis['results'][int(item['row_index'])].get('Colaborador') or item.get('manual_name') or 'identidade não confirmada'}"
+                    index: (
+                        f"{path.name} — {analysis['results'][int(item['row_index'])].get('Colaborador') or item.get('manual_name') or 'identidade não confirmada'}"
+                        + (f" — data {item.get('manual_date') or item.get('date')}" if item.get('manual_date') or item.get('date') else " — data não lida")
+                    )
                     for index, item, path in available_exam_docs
                 }
                 selected_document_indices = st.multiselect(
