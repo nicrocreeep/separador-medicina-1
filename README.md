@@ -16,6 +16,14 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
 5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
 
+## Atualização 2.3.5 — Retomada de OCR após perda da sessão
+
+- Cada PDF concluído recebe um checkpoint local, separado entre leitura normal e OCR complementar.
+- Os checkpoints são identificados pelo SHA-256 do conteúdo; arquivos diferentes nunca reutilizam o texto de outro PDF.
+- Se a sessão Streamlit for perdida e o mesmo Benner e os mesmos uploads forem selecionados novamente, a aplicação recupera o lote preparado no diretório temporário e reutiliza os PDFs já lidos.
+- A classificação, a identificação, os critérios de associação e a janela de 3 dias não foram alterados.
+- Os checkpoints ficam no armazenamento temporário da instância Streamlit. Eles ajudam após uma perda de sessão enquanto o armazenamento local da instância ainda existir, mas não são um backup permanente e podem desaparecer quando a plataforma substituir a instância/container.
+
 ## Atualização 2.3.4 — Associação manual fora da janela de 3 dias
 
 - A associação automática continua limitada à janela de até 3 dias antes/depois do ASO.
