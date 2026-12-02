@@ -1,0 +1,21 @@
+# Atualização 2.3.7 — Central de Conferência
+
+A versão 2.3.7 permite recuperar documentos individuais ausentes do diretório temporário.
+
+## Como usar
+1. Aguarde o Streamlit sincronizar o repositório e confirme o cabeçalho Organizador Medicina Web 2.3.7.
+2. Na Central, abra a seção "Pendências que precisam de recuperação".
+3. Para cada item, localize o PDF original com o mesmo nome apresentado.
+4. Envie o PDF no campo "Reenviar PDF original para conferência".
+5. O app compara o nome e o SHA-256. Se forem idênticos, salva uma cópia temporária e reabre o item na lista normal.
+6. Na lista normal, abra o PDF e confira as páginas. Use "BAIXAR PDF ORIGINAL" para salvar uma cópia.
+7. Se correto, selecione o prontuário elegível e clique em "JUNTAR AO PRONTUÁRIO". Se incorreto, confirme e clique em "EXCLUIR DOCUMENTO DO LOTE".
+8. A associação fora da janela de 3 dias exige confirmação manual explícita.
+9. Repita até o contador de itens aguardando decisão chegar a zero; então gere e baixe os ZIPs e relatórios.
+
+## Segurança
+- Arquivos com nome ou SHA-256 diferente do original analisado são recusados.
+- Não é permitido substituir um item por um PDF apenas parecido.
+- Pacotes de vários arquivos sem hash individual não podem ser restaurados por este fluxo individual.
+- Os PDFs permanecem em armazenamento temporário do Streamlit. Baixe os resultados antes de encerrar a sessão.
+- Nunca envie documentos clínicos, planilhas Benner ou relatórios ao GitHub.
