@@ -809,6 +809,14 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
         left, right = st.columns([1.1, 1])
         with left:
             _render_pdf_preview(st, engine, aso_path, f"{run_id}_manual_aso_{selected_aso_index}")
+            st.download_button(
+                "BAIXAR ASO ORIGINAL",
+                data=aso_path.read_bytes(),
+                file_name=aso_path.name,
+                mime="application/pdf",
+                key=f"manual_download_aso_{run_id}_{selected_aso_index}",
+                use_container_width=True,
+            )
         with right:
             st.write("**Dados extraídos pelo sistema (podem estar incompletos)**")
             st.write(f"Nome lido: {aso_item.get('manual_name') or 'não identificado'}")
@@ -1088,8 +1096,17 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                         format_func=lambda value: Path(value).name,
                         key=f"manual_blocked_source_{run_id}_{package_index}",
                     )
+                    selected_pdf_path = Path(selected_path)
                     _render_pdf_preview(
-                        st, engine, Path(selected_path), f"{run_id}_blocked_{package_index}"
+                        st, engine, selected_pdf_path, f"{run_id}_blocked_{package_index}"
+                    )
+                    st.download_button(
+                        "BAIXAR PDF SELECIONADO",
+                        data=selected_pdf_path.read_bytes(),
+                        file_name=selected_pdf_path.name,
+                        mime="application/pdf",
+                        key=f"manual_download_blocked_{run_id}_{package_index}",
+                        use_container_width=True,
                     )
                 else:
                     st.error("Os PDFs originais deste pacote não estão disponíveis nesta execução.")
