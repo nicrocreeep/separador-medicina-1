@@ -1,0 +1,14 @@
+# Atualização 2.3.5
+
+A versão 2.3.5 inclui retomada local do OCR após perda da sessão Streamlit.
+
+Como testar:
+1. Espere o Streamlit sincronizar o commit e confira o cabeçalho 2.3.5.
+2. Envie a planilha Benner e os mesmos PDFs/ZIPs do lote.
+3. Inicie a análise.
+4. Se a sessão cair, abra novamente o app, selecione exatamente a mesma planilha e os mesmos arquivos e clique em ANALISAR DOCUMENTOS.
+5. A aplicação deverá indicar que recuperou o lote e reutilizar o OCR dos PDFs com checkpoint concluído.
+
+Os checkpoints são locais e temporários da instância Streamlit. Não substituem backup permanente e podem desaparecer se o provedor substituir o container.
+
+Não envie PDFs, planilhas Benner, relatórios ou checkpoints para o GitHub. Os arquivos clínicos permanecem no armazenamento temporário da hospedagem.
