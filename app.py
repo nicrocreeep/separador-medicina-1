@@ -249,8 +249,8 @@ def _render_date_review_controls(analysis: dict) -> None:
 
     st.subheader("Associações com diferença de data — conferência obrigatória")
     st.warning(
-        "O sistema encontrou laudos com diferença de até 5 dias em relação ao ASO, mas faltou CPF ou nascimento corroborado para associá-los automaticamente. "
-        "Confira cada caso. A janela máxima é de 5 dias antes/depois do ASO; diferenças maiores não são associadas automaticamente."
+        "O sistema encontrou laudos com diferença de até 3 dias em relação ao ASO, mas faltou CPF ou nascimento corroborado para associá-los automaticamente. "
+        "Confira cada caso. A janela máxima é de 3 dias antes/depois do ASO; diferenças maiores não são associadas automaticamente."
     )
     approvals: dict[int, bool] = {}
     for item_index, item in review_items:
@@ -280,7 +280,7 @@ def _render_date_review_controls(analysis: dict) -> None:
                 st.caption(f"Base de identidade: {candidate.get('identity_basis', 'conferência manual necessária')}")
                 key = _date_review_widget_key(str(st.session_state.get("run_id", "run")), item_index, candidate_index)
                 checked = st.checkbox(
-                    "Confirmo que este laudo pertence a este atendimento, apesar da diferença de data (até 5 dias).",
+                    "Confirmo que este laudo pertence a este atendimento, apesar da diferença de data (até 3 dias).",
                     key=key,
                 )
                 all_checked = all_checked and checked
@@ -304,7 +304,7 @@ def _display_review(analysis: dict) -> None:
         preferred = [
             "Arquivo original", "Arquivos originais do pacote", "Tipo identificado",
             "Colaborador", "CPF mascarado", "Tipo de atendimento", "Data no nome",
-            "Tipos de exames detectados", "Exames não localizados", "Divergências de data para conferência", "Exames associados dentro da janela de 5 dias",
+            "Tipos de exames detectados", "Exames não localizados", "Divergências de data para conferência", "Exames associados dentro da janela de 3 dias",
             "Status da associação por data", "Status da conferência de exames",
             "Identificação", "Resultado", "Destino final",
         ]
