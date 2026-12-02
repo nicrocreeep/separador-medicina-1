@@ -22,7 +22,7 @@ class ASODateWindowTests(unittest.TestCase):
     def test_three_days_before_is_accepted(self):
         self.assertTrue(_within_aso_exam_date_window("2026-10-06", "2026-10-09"))
 
-    def test_six_days_on_either_side_are_rejected(self):
+    def test_four_days_on_either_side_are_rejected(self):
         self.assertFalse(_within_aso_exam_date_window("2026-10-13", "2026-10-09"))
         self.assertFalse(_within_aso_exam_date_window("2026-10-05", "2026-10-09"))
 
