@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 
 
 def _safe_pdf_path(raw_path: str, engine) -> Path:
@@ -73,6 +74,8 @@ def _pending_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
     for index, item in enumerate(analysis.get("items", [])):
         if item.get("ready") or item.get("manual_excluded") or item.get("manual_attached_to") is not None:
             continue
+        if item.get("manual_is_aso"):
+            continue
         if item.get("is_upseg_group") and item.get("aso_source"):
             continue
         raw_path = item.get("source")
@@ -90,6 +93,38 @@ def _pending_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
         seen_paths.add(str(path))
         result.append((index, item, path))
     return result
+
+
+def _manual_aso_documents(analysis: dict, engine) -> list[tuple[int, dict, Path]]:
+    """ASOs isolados com identificação parcial, disponíveis para montagem manual."""
+    result = []
+    for index, item in enumerate(analysis.get("items", [])):
+        if not item.get("manual_is_aso") or item.get("ready"):
+            continue
+        if item.get("manual_attached_to") is not None or item.get("manual_excluded"):
+            continue
+        raw_path = item.get("source")
+        if not raw_path:
+            source_files = item.get("source_files", [])
+            raw_path = source_files[0] if len(source_files) == 1 else None
+        if not raw_path:
+            continue
+        try:
+            path = _safe_pdf_path(str(raw_path), engine)
+        except Exception:
+            continue
+        result.append((index, item, path))
+    return result
+
+
+def _item_single_pdf(item: dict, engine) -> Path:
+    raw_path = item.get("source")
+    if not raw_path:
+        source_files = item.get("source_files", [])
+        raw_path = source_files[0] if len(source_files) == 1 else None
+    if not raw_path:
+        raise ValueError("Não foi possível localizar o PDF selecionado.")
+    return _safe_pdf_path(str(raw_path), engine)
 
 
 def _blocked_packages(analysis: dict) -> list[tuple[int, dict, dict]]:
@@ -357,6 +392,196 @@ def exclude_package(analysis: dict, package_index: int) -> None:
     _update_analysis_counts(analysis)
 
 
+def create_manual_package(
+    analysis: dict,
+    aso_index: int,
+    exam_document_indices: list[int],
+    employee_cpf: str,
+    attendance_type: str,
+    aso_date: str,
+    confirmed: bool,
+    engine,
+) -> int:
+    """Monta um pacote UPSEG a partir de um ASO e dos laudos selecionados na Central."""
+    if not confirmed:
+        raise ValueError("Confirme que conferiu o ASO, o funcionário, o atendimento e os laudos.")
+    if not employee_cpf:
+        raise ValueError("Selecione o colaborador no cadastro Benner.")
+    if not attendance_type:
+        raise ValueError("Selecione o tipo de atendimento.")
+    if not exam_document_indices:
+        raise ValueError("Selecione pelo menos um laudo/documento para o prontuário.")
+
+    items = analysis.get("items", [])
+    results = analysis.get("results", [])
+    if aso_index < 0 or aso_index >= len(items):
+        raise ValueError("ASO selecionado não existe mais nesta análise.")
+    aso_item = items[aso_index]
+    if not aso_item.get("manual_is_aso") or aso_item.get("ready"):
+        raise ValueError("O documento selecionado não é um ASO isolado disponível para montagem manual.")
+    if aso_item.get("manual_attached_to") is not None or aso_item.get("manual_excluded"):
+        raise ValueError("Este ASO já foi resolvido na Central.")
+
+    date_tokens = engine.parse_date_tokens(str(aso_date or ""))
+    if len(set(date_tokens)) != 1:
+        raise ValueError("Informe uma única data válida para o atendimento (DD/MM/AAAA).")
+    from datetime import datetime
+    date_display = datetime.strptime(date_tokens[0], "%Y-%m-%d").strftime("%d.%m.%Y")
+
+    collaborator = engine.get_collaborator(employee_cpf)
+    if not collaborator:
+        raise ValueError("O CPF selecionado não foi encontrado no Benner. Atualize a planilha e tente novamente.")
+    employee_name = str(collaborator[0]).strip()
+    employee, folder_name = engine.get_or_create_local_person(
+        "CPF:" + employee_cpf, employee_cpf, employee_name, "BENNER_CONFIRMACAO_MANUAL"
+    )
+    resolved_folder, folder_reason = engine.resolve_existing_dossier_folder(
+        employee_cpf, employee, folder_name
+    )
+    if not resolved_folder:
+        raise ValueError(folder_reason or "Não foi possível validar a pasta oficial do colaborador.")
+    folder_name = resolved_folder
+
+    aso_path = _item_single_pdf(aso_item, engine)
+    selected_doc_paths = []
+    selected_doc_items = []
+    for doc_index in dict.fromkeys(int(value) for value in exam_document_indices):
+        if doc_index < 0 or doc_index >= len(items):
+            raise ValueError("Um dos documentos selecionados não existe mais nesta análise.")
+        doc_item = items[doc_index]
+        if (
+            doc_index == aso_index
+            or doc_item.get("ready")
+            or doc_item.get("manual_is_aso")
+            or doc_item.get("manual_attached_to") is not None
+            or doc_item.get("manual_excluded")
+        ):
+            raise ValueError("Um dos documentos selecionados não está disponível para associação manual.")
+        doc_path = _item_single_pdf(doc_item, engine)
+        if doc_path == aso_path:
+            raise ValueError("O ASO não pode ser incluído novamente como laudo.")
+        if doc_path not in selected_doc_paths:
+            selected_doc_paths.append(doc_path)
+            selected_doc_items.append((doc_index, doc_item))
+
+    # Impede que o mesmo PDF seja incluído duas vezes, mesmo com nomes diferentes.
+    seen_hashes = {engine.file_sha256(aso_path)}
+    for path in selected_doc_paths:
+        digest = engine.file_sha256(path)
+        if digest in seen_hashes:
+            raise ValueError(f"Documento duplicado no pacote: {path.name}")
+        seen_hashes.add(digest)
+
+    request_details = aso_item.get("manual_requested_exam_details") or {
+        "available": False, "reliable": False, "state": "sem_lista",
+        "keys": set(), "unmapped": [], "labels": [],
+        "reason": "Não foi possível ler a lista de exames marcados no ASO."
+    }
+    checklist_docs = []
+    total_exam_pages = 0
+    for _doc_index, doc_item in selected_doc_items:
+        doc_path = _item_single_pdf(doc_item, engine)
+        total_exam_pages += _pdf_page_count(doc_path, engine)
+        checklist_docs.append({
+            "_from_pending_index": True,
+            "checklist_exam_keys": set(doc_item.get("manual_checklist_exam_keys", set())),
+            "exam_keys": set(doc_item.get("manual_exam_keys", set())),
+            "clinical_form": bool(doc_item.get("manual_clinical_form")),
+            "visual_radiography_candidate": bool(doc_item.get("manual_visual_radiography_candidate")),
+        })
+    checklist = engine.compare_aso_exam_checklist(request_details, checklist_docs)
+
+    source_paths = [str(path.resolve()) for path in [aso_path] + selected_doc_paths]
+    exam_sources = [str(path.resolve()) for path in selected_doc_paths]
+    new_index = len(items)
+    new_row_index = len(results)
+    employee_root = engine.DOSSIER_DIR / engine.safe_filename(folder_name)
+    attendance_folder = engine.attendance_folder_path(employee_root, attendance_type, date_display)
+    prontuario_dest = attendance_folder / f"PRONTUARIO - {engine.safe_filename(folder_name)} - {date_display}.pdf"
+    aso_dest = attendance_folder / f"ASO - {engine.safe_filename(folder_name)} - {date_display}.pdf"
+
+    requested = "; ".join(checklist.get("requested", []))
+    found = "; ".join(checklist.get("found", []))
+    missing = "; ".join(checklist.get("missing", []))
+    uncertain = "; ".join(checklist.get("uncertain", []))
+    all_exam_keys = set()
+    for _doc_index, doc_item in selected_doc_items:
+        all_exam_keys.update(set(doc_item.get("manual_exam_keys", set())))
+
+    row = {
+        "Arquivo original": f"PACOTE CLÍNICO — {employee} — MONTADO MANUALMENTE",
+        "Arquivos originais do pacote": " | ".join(Path(path).name for path in source_paths),
+        "Tipo identificado": "PACOTE CLÍNICO MONTADO MANUALMENTE",
+        "Tipo de atendimento": attendance_type,
+        "Critério de classificação": "ASO selecionado no cadastro Benner e laudos escolhidos/confirmados manualmente na Central.",
+        "Tipos de exames detectados": ", ".join(sorted(all_exam_keys)),
+        "Páginas analisadas": total_exam_pages + _pdf_page_count(aso_path, engine),
+        "Páginas com ASO": 1,
+        "ASO no prontuário": "ASO separado; não entra no prontuário consolidado",
+        "ASO separado": "SIM — pacote montado manualmente",
+        "Destino do ASO separado": str(aso_dest),
+        "Erro ao separar ASO": "",
+        "Colaborador": employee,
+        "CPF mascarado": engine.mask_cpf(employee_cpf),
+        "Identificação": "Funcionário escolhido no cadastro Benner e confirmado manualmente.",
+        "Data no nome": date_display,
+        "Origem da data": "Data confirmada manualmente a partir do ASO.",
+        "Método de leitura": "OCR assistivo + conferência manual",
+        "Exames marcados no ASO": requested,
+        "Exames localizados nos PDFs associados": found,
+        "Exames não localizados": missing,
+        "Correspondências para conferência": uncertain,
+        "Status da conferência de exames": checklist.get("summary", "Checklist não disponível."),
+        "Status da associação por data": "PACOTE MONTADO MANUALMENTE — datas revisadas pelo usuário",
+        "Resultado": "PRONTO PARA AGRUPAR APÓS CONFIRMAÇÃO — PACOTE MONTADO MANUALMENTE",
+        "Destino final": f"{prontuario_dest} + {aso_dest}",
+        "Pacote criado manualmente": "SIM",
+        "Justificativa manual": "ASO e laudos visualizados e selecionados na Central.",
+    }
+    results.append(row)
+    package_item = {
+        "source": str(aso_path),
+        "ready": True,
+        "folder_name": folder_name,
+        "doc_type": "PRONTUARIO",
+        "employee": employee,
+        "date": date_display,
+        "attendance_type": attendance_type,
+        "attendance_source": "Confirmado manualmente na Central",
+        "row_index": new_row_index,
+        "sha256": hashlib.sha256("|".join(engine.file_sha256(Path(path)) for path in source_paths).encode("utf-8")).hexdigest(),
+        "aso_candidates": [],
+        "extract_aso_pages": [],
+        "exam_checklist": checklist,
+        "is_upseg_group": True,
+        "source_files": source_paths,
+        "exam_sources": exam_sources,
+        "aso_source": str(aso_path),
+        "duplicate_sources": [],
+        "source_count": len(source_paths),
+        "unique_pages": total_exam_pages,
+        "manual_package_approved": True,
+        "manual_package_note": "Montado manualmente após visualização e confirmação do usuário.",
+    }
+    items.append(package_item)
+
+    for child_index in [aso_index] + [index for index, _ in selected_doc_items]:
+        child = items[child_index]
+        child["manual_attached_to"] = new_index
+        child["manual_attachment_note"] = {
+            "filename": Path(child.get("source", "")).name,
+            "manual_package": new_index,
+        }
+        child_row = _row_for_item(analysis, child)
+        child_row["Resultado"] = f"INCLUÍDO EM PACOTE MONTADO MANUALMENTE — {employee}"
+        child_row["Destino final"] = (
+            f"Incluído no prontuário de {employee} — {attendance_type} — {date_display}"
+        )
+
+    _update_analysis_counts(analysis)
+    return new_index
+
+
 def _quantity_blocked(item: dict, row: dict) -> bool:
     reason = str(row.get("Resultado", "")).upper()
     return (
@@ -372,6 +597,7 @@ def _quantity_blocked(item: dict, row: dict) -> bool:
 
 
 def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
+    manual_asos = _manual_aso_documents(analysis, engine)
     pending = _pending_documents(analysis, engine)
     targets = _package_targets(analysis)
     blocked = _blocked_packages(analysis)
@@ -380,22 +606,159 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
     st.divider()
     st.subheader("Central de Conferência")
     st.caption(
-        "Abra o documento, confira a identidade e escolha: anexar a um prontuário existente ou excluir do lote. "
-        "Pacotes UPSEG bloqueados apenas pela quantidade de laudos também podem ser confirmados manualmente."
+        "Visualize os PDFs, confira a pessoa e o atendimento e escolha: juntar a um prontuário existente, "
+        "montar um pacote a partir de um ASO ou excluir do lote."
     )
     st.metric("Itens aguardando decisão", unresolved)
+
+    # Montagem manual quando o ASO foi lido parcialmente e não gerou uma âncora automática.
+    if manual_asos:
+        st.markdown("#### Montar prontuário manualmente a partir de um ASO")
+        st.info(
+            "Selecione o funcionário no Benner, confirme o tipo e a data do atendimento e escolha os laudos. "
+            "A montagem será feita pelo mesmo mecanismo que gera os prontuários automáticos."
+        )
+        aso_indices = [entry[0] for entry in manual_asos]
+        aso_labels = {
+            entry[0]: f"{entry[2].name} — {entry[1].get('manual_name') or 'nome não reconhecido'}"
+            for entry in manual_asos
+        }
+        selected_aso_index = st.selectbox(
+            "ASO para montar o pacote",
+            options=aso_indices,
+            format_func=lambda value: aso_labels[value],
+            key=f"manual_build_aso_{run_id}",
+        )
+        aso_item = analysis["items"][int(selected_aso_index)]
+        aso_path = _item_single_pdf(aso_item, engine)
+        left, right = st.columns([1.1, 1])
+        with left:
+            _render_pdf_preview(st, engine, aso_path, f"{run_id}_manual_aso_{selected_aso_index}")
+        with right:
+            st.write("**Dados extraídos pelo sistema (podem estar incompletos)**")
+            st.write(f"Nome lido: {aso_item.get('manual_name') or 'não identificado'}")
+            raw_cpf = aso_item.get("manual_cpf") or ""
+            st.write(f"CPF lido: {engine.mask_cpf(raw_cpf) if raw_cpf else 'não identificado'}")
+            st.write(f"Data lida: {aso_item.get('manual_date') or 'não identificada'}")
+            st.write(f"Atendimento lido: {aso_item.get('manual_attendance_type') or 'não identificado'}")
+
+        search_default = str(aso_item.get("manual_name") or "")
+        search_query = st.text_input(
+            "Pesquisar funcionário no Benner",
+            value=search_default,
+            key=f"manual_benner_search_{run_id}_{selected_aso_index}",
+        )
+        collaborators = engine.search_collaborators(search_query, limit=60) if len(search_query.strip()) >= 2 else []
+        if collaborators:
+            collaborator_labels = {
+                index: f"{entry['name']} — CPF {engine.mask_cpf(entry['cpf'])}"
+                for index, entry in enumerate(collaborators)
+            }
+            selected_collaborator_index = st.selectbox(
+                "Funcionário confirmado",
+                options=list(collaborator_labels),
+                format_func=lambda value: collaborator_labels[value],
+                key=f"manual_benner_person_{run_id}_{selected_aso_index}",
+            )
+            selected_collaborator = collaborators[int(selected_collaborator_index)]
+            attendance_options = [
+                "ADMISSIONAL", "PERIÓDICO", "DEMISSIONAL",
+                "RETORNO AO TRABALHO", "MUDANÇA DE RISCO",
+            ]
+            detected_attendance = str(aso_item.get("manual_attendance_type") or "").upper()
+            attendance_index = attendance_options.index(detected_attendance) if detected_attendance in attendance_options else 0
+            selected_attendance = st.selectbox(
+                "Tipo de atendimento",
+                options=attendance_options,
+                index=attendance_index,
+                key=f"manual_attendance_{run_id}_{selected_aso_index}",
+            )
+            selected_date = st.text_input(
+                "Data do ASO (DD/MM/AAAA)",
+                value=str(aso_item.get("manual_date") or ""),
+                key=f"manual_date_{run_id}_{selected_aso_index}",
+            )
+            available_exam_docs = [
+                (index, item, path) for index, item, path in pending
+                if index != selected_aso_index and not item.get("manual_is_aso")
+            ]
+            if available_exam_docs:
+                document_labels = {
+                    index: f"{path.name} — {analysis['results'][int(item['row_index'])].get('Colaborador') or item.get('manual_name') or 'identidade não confirmada'}"
+                    for index, item, path in available_exam_docs
+                }
+                selected_document_indices = st.multiselect(
+                    "Laudos/documentos que pertencem a este prontuário",
+                    options=[entry[0] for entry in available_exam_docs],
+                    format_func=lambda value: document_labels[value],
+                    key=f"manual_exam_docs_{run_id}_{selected_aso_index}",
+                )
+            else:
+                selected_document_indices = []
+                st.warning("Não há laudos isolados disponíveis para selecionar neste lote.")
+
+            manual_confirmed = st.checkbox(
+                "Conferi visualmente o ASO e os laudos e confirmo que pertencem a este funcionário e atendimento.",
+                key=f"manual_build_confirm_{run_id}_{selected_aso_index}",
+            )
+            if st.button(
+                "MONTAR PRONTUÁRIO COM ESTES DOCUMENTOS",
+                type="primary",
+                key=f"manual_build_create_{run_id}_{selected_aso_index}",
+                use_container_width=True,
+            ):
+                try:
+                    create_manual_package(
+                        analysis,
+                        int(selected_aso_index),
+                        [int(value) for value in selected_document_indices],
+                        str(selected_collaborator["cpf"]),
+                        selected_attendance,
+                        selected_date,
+                        manual_confirmed,
+                        engine,
+                    )
+                    st.success(
+                        f"Pacote manual criado para {selected_collaborator['name']}. "
+                        "O ASO e os documentos selecionados serão consolidados no ZIP final."
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+        else:
+            st.info("Digite pelo menos duas letras do nome ou parte do CPF para localizar o funcionário no Benner.")
+
+        delete_aso_confirmed = st.checkbox(
+            "Este ASO não pertence a nenhum atendimento deste lote; excluir do lote.",
+            key=f"manual_aso_delete_confirm_{run_id}_{selected_aso_index}",
+        )
+        if st.button(
+            "EXCLUIR ASO DO LOTE",
+            key=f"manual_aso_delete_{run_id}_{selected_aso_index}",
+            use_container_width=True,
+        ):
+            try:
+                if not delete_aso_confirmed:
+                    raise ValueError("Marque a confirmação de exclusão.")
+                exclude_document(analysis, int(selected_aso_index), engine)
+                st.success("ASO retirado deste lote. O arquivo original no computador não foi apagado.")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
     if pending:
         st.markdown("#### Documentos sem associação")
         for source_index, source_item, source_path in pending:
+            if source_item.get("manual_is_aso"):
+                continue
             source_row = _row_for_item(analysis, source_item)
-            title = f"{source_path.name} — {source_row.get('Colaborador') or 'colaborador não confirmado'}"
+            title = f"{source_path.name} — {source_row.get('Colaborador') or source_item.get('manual_name') or 'colaborador não confirmado'}"
             with st.expander(title, expanded=False):
                 left, right = st.columns([1.2, 1])
                 with left:
                     _render_pdf_preview(st, engine, source_path, f"{run_id}_doc_{source_index}")
                 with right:
-                    st.write(f"**Identificação sugerida:** {source_row.get('Colaborador') or 'não identificada'}")
+                    st.write(f"**Identificação sugerida:** {source_row.get('Colaborador') or source_item.get('manual_name') or 'não identificada'}")
                     st.write(f"**Tipo reconhecido:** {source_row.get('Tipo identificado') or 'não identificado'}")
                     st.write(f"**Motivo:** {source_row.get('Resultado') or 'não informado'}")
 
@@ -529,14 +892,14 @@ def render_manual_review(st, analysis: dict, engine, run_id: str) -> None:
                     except Exception as exc:
                         st.error(str(exc))
 
-    if not pending and not blocked:
+    if not pending and not blocked and not manual_asos:
         st.success("Nenhum documento precisa de decisão manual neste lote.")
 
     remaining = unresolved_count(analysis)
     if remaining:
         st.warning(
             f"Restam {remaining} item(ns) sem decisão. Para gerar o ZIP final, associe ao prontuário correto, "
-            "confirme manualmente o pacote ou exclua o item do lote."
+            "monte manualmente um pacote a partir do ASO, confirme um pacote ou exclua o item do lote."
         )
     else:
         st.success("Central concluída: todos os documentos estão associados, confirmados ou excluídos.")
