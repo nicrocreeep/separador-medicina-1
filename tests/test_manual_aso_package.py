@@ -122,7 +122,7 @@ class ManualASOPackageTests(unittest.TestCase):
             self.assertEqual(analysis["results"][1]["Resultado"], "INCLUÍDO EM PACOTE MONTADO MANUALMENTE — COLABORADOR TESTE")
 
 
-    def test_manual_package_rejects_exam_more_than_three_days_from_aso(self):
+    def test_manual_package_outside_three_day_window_requires_explicit_override(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             engine = self._fake_engine(root)
@@ -154,6 +154,17 @@ class ManualASOPackageTests(unittest.TestCase):
                     analysis, 0, [1], "12345678901",
                     "DEMISSIONAL", "09/10/2026", True, engine
                 )
+
+            package_index = create_manual_package(
+                analysis, 0, [1], "12345678901",
+                "DEMISSIONAL", "09/10/2026", True, engine,
+                confirm_outside_window=True,
+            )
+            package = analysis["items"][package_index]
+            package_row = analysis["results"][package["row_index"]]
+            self.assertEqual(package["manual_date_window_exceptions"][0]["delta_days"], 7)
+            self.assertIn("hemograma.pdf", package_row["Documentos associados fora da janela de 3 dias"])
+            self.assertIn("EXCEÇÃO DE DATA CONFIRMADA", package_row["Status da associação por data"])
 
     def test_manual_date_window_accepts_three_days_and_rejects_four(self):
         engine = self._fake_engine(Path(tempfile.mkdtemp()))
