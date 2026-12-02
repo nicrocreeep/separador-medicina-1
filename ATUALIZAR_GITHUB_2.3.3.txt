@@ -1,0 +1,16 @@
+# Atualização 2.3.3
+
+A versão 2.3.3 amplia o reconhecimento dos seguintes exames:
+- Raio X da coluna lombossacra: reconhece erros comuns de OCR como "RAO X coluna lombo-saca".
+- Urina (acetona): nova categoria no checklist e no reconhecimento de laudos.
+- Audiometria: regra mantida; continua sendo apontada como faltante quando não há laudo associado.
+
+Arquivos alterados:
+- modules/engine.py
+- README.md
+
+Arquivo novo:
+- tests/test_checklist_exam_aliases.py
+- CHANGELOG_2.3.3.md
+
+Após a atualização do Streamlit Cloud, confira o cabeçalho **Organizador Medicina Web 2.3.3**.
