@@ -1,4 +1,4 @@
-# Organizador Medicina Web 2.3.2
+# Organizador Medicina Web 2.3.3
 
 Aplicação Streamlit para leitura de documentos ocupacionais, importação da base Benner, agrupamento de pacotes UPSEG, conferência manual e geração de dossiês.
 
@@ -15,6 +15,13 @@ Aplicação Streamlit para leitura de documentos ocupacionais, importação da b
    - Exclua o item do lote.
 5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
+
+## Atualização 2.3.3 — Reconhecimento de exames do checklist
+
+- Adicionada a categoria **Urina (acetona)** no checklist do ASO e na leitura dos laudos.
+- Ampliado o reconhecimento de radiografia da coluna lombossacra para tolerar erros comuns de OCR, como "RAO X" e "LOMBO-SACA".
+- A categoria existente **Audiometria** permanece inalterada: quando não há laudo associado, continua aparecendo como exame não localizado.
+- As opções continuam sendo comparadas com os documentos anexados ao mesmo prontuário; cadastrar o nome do exame não significa marcá-lo como encontrado sem evidência no PDF.
 
 ## Atualização 2.3.2 — Central de Conferência mais direta
 
