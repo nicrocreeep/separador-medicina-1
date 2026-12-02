@@ -30,7 +30,8 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.2.0"
+ENGINE_VERSION = "2.3.0"
+ASO_EXAM_DATE_WINDOW_DAYS = 5
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
 CONFIG_PATH = LOCAL_APP_DIR / "config.json"
@@ -2280,6 +2281,34 @@ def _cached_pdf_read(path: Path, content_cache: dict, progress_callback=None, fi
     content_cache[key] = (pages, method)
     return pages, method
 
+def _within_aso_exam_date_window(document_date: str, aso_date: str,
+                                max_days: int = ASO_EXAM_DATE_WINDOW_DAYS) -> bool:
+    """True quando a data do exame fica até N dias antes/depois da data do ASO."""
+    delta = _signed_date_difference_days(document_date, aso_date)
+    return delta is not None and abs(delta) <= max_days
+
+
+def _deduplicate_aso_anchors(anchors: list[dict]) -> list[dict]:
+    """Colapsa ASOs byte-a-byte idênticos antes da associação dos exames.
+
+    As cópias extras permanecem como fontes do pacote, mas deixam de competir
+    como atendimentos/âncoras independentes.
+    """
+    unique = []
+    by_digest = {}
+    for raw_anchor in anchors:
+        anchor = dict(raw_anchor)
+        digest = file_sha256(Path(anchor["path"]))
+        if digest in by_digest:
+            by_digest[digest].setdefault("duplicate_aso_paths", []).append(Path(anchor["path"]))
+            continue
+        anchor["duplicate_aso_paths"] = []
+        anchor["aso_content_sha256"] = digest
+        by_digest[digest] = anchor
+        unique.append(anchor)
+    return unique
+
+
 def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callback=None,
                        preloaded_document_info: dict | None = None, anchor_paths: set[str] | None = None,
                        complement_mode: bool = False):
@@ -2392,6 +2421,11 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 cpf = next(iter(by_name))
         aso_anchors.append({**info, "cpf": cpf, "name": name})
 
+    # ASOs byte-a-byte idênticos não podem competir como dois atendimentos.
+    # Os arquivos duplicados continuam preservados como fontes para remoção segura
+    # somente depois que o prontuário e a cópia independente do ASO forem validados.
+    aso_anchors = _deduplicate_aso_anchors(aso_anchors)
+
     # Mesmo sem ASO, os laudos que o próprio conteúdo identifica como UPSEG serão
     # retidos para conferência mais abaixo; não devem cair no fluxo comum isoladamente.
 
@@ -2433,6 +2467,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             corroborating_birth_dates.add(supporting_doc["birth_date"])
         matched = []
         date_review_candidates = []
+        date_window_matches = []
         for candidate in document_info.values():
             if candidate.get("error") or candidate.get("is_aso"):
                 continue
@@ -2476,10 +2511,10 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             if doc_attendance and anchor_attendance and doc_attendance != anchor_attendance:
                 continue
 
-            # Regra normal: a data do laudo deve coincidir com a data do ASO.
-            # Exceção controlada: diferença de exatamente 1 dia vira CANDIDATA À
-            # CONFERÊNCIA MANUAL somente quando nome, nascimento (ou CPF explícito),
-            # tipo de atendimento e exame solicitado pelo ASO também coincidirem.
+            # Janela de associação do mesmo atendimento: até 5 dias antes/depois do ASO.
+            # A associação automática exige nome exato, mesmo atendimento e CPF ou nascimento
+            # corroborado. Quando falta a confirmação forte de identidade, o documento vira
+            # candidato de conferência manual, sem ser associado silenciosamente.
             if doc_date and anchor_date and doc_date != anchor_date:
                 delta_days = _signed_date_difference_days(doc_date, anchor_date)
                 requested_match_for_date_review = bool(
@@ -2504,15 +2539,18 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 same_attendance_confirmed = bool(
                     doc_attendance and anchor_attendance and doc_attendance == anchor_attendance
                 )
-                if not (
-                    delta_days in {-1, 1}
-                    and requested_match_for_date_review
-                    and exact_name_confirmed
-                    and same_attendance_confirmed
-                    and (cpf_confirmed or birth_date_confirmed)
+                if (
+                    delta_days is None
+                    or abs(delta_days) > ASO_EXAM_DATE_WINDOW_DAYS
+                    or not requested_match_for_date_review
+                    or not exact_name_confirmed
+                    or not same_attendance_confirmed
                 ):
                     continue
-                date_review_candidates.append({
+
+                candidate = dict(candidate)
+                candidate["date_delta_days"] = delta_days
+                date_evidence = {
                     "source": str(candidate.get("path", "")),
                     "filename": candidate.get("path").name if candidate.get("path") else "Documento sem nome",
                     "exam_date": doc_date,
@@ -2531,12 +2569,15 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                     "identity_basis": (
                         "CPF explícito coincidente no próprio laudo" if cpf_confirmed else
                         "nascimento corroborado por documento com mesmo CPF, nome e data do ASO"
-                        if birth_date_confirmed else "identidade insuficiente"
+                        if birth_date_confirmed else "identidade e atendimento aguardando conferência"
                     ),
-                })
-                candidate = dict(candidate)
-                candidate["date_mismatch_pending_review"] = True
-                candidate["date_delta_days"] = delta_days
+                }
+                if cpf_confirmed or birth_date_confirmed:
+                    date_window_matches.append(date_evidence)
+                    candidate["date_window_auto_match"] = True
+                else:
+                    date_review_candidates.append(date_evidence)
+                    candidate["date_mismatch_pending_review"] = True
             if not doc_date and len(peer_anchors) > 1:
                 continue
             if visual_radiography_match:
@@ -2684,7 +2725,8 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
         else:
             checklist_status_text = checklist.get("summary", "Checklist não disponível")
 
-        source_paths = [aso_path] + [doc["path"] for doc in matched] + duplicate_paths
+        duplicate_aso_paths = list(anchor.get("duplicate_aso_paths", []))
+        source_paths = [aso_path] + duplicate_aso_paths + [doc["path"] for doc in matched] + duplicate_paths
         source_paths = list(dict.fromkeys(source_paths))
         consumed.update(str(path) for path in source_paths)
         processed_anchors.add(str(aso_path))
@@ -2732,11 +2774,18 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "Correspondências para conferência": checklist_uncertain_text,
             "Divergências de data para conferência": date_review_text,
             "Status da associação por data": (
-                "AGUARDANDO CONFIRMAÇÃO MANUAL" if required_date_review else "DATA COMPATÍVEL"
+                "AGUARDANDO CONFIRMAÇÃO MANUAL" if required_date_review else
+                "ASSOCIADO AUTOMATICAMENTE — JANELA DE ATÉ 5 DIAS" if date_window_matches else
+                "DATA COMPATÍVEL"
             ),
             "Status da conferência de exames": checklist_status_text,
-            "Duplicados não incluídos": len(duplicate_paths),
-            "Arquivos duplicados": " | ".join(path.name for path in duplicate_paths),
+            "Duplicados não incluídos": len(duplicate_paths) + len(duplicate_aso_paths),
+            "Arquivos duplicados": " | ".join(path.name for path in (duplicate_paths + duplicate_aso_paths)),
+            "ASOs duplicados idênticos consolidados": len(duplicate_aso_paths),
+            "Exames associados dentro da janela de 5 dias": " | ".join(
+                f"{entry['filename']}: {entry['exam_date']} ({entry['delta_days']:+d} dia(s) do ASO)"
+                for entry in date_window_matches
+            ),
             "PDFs originais consolidados": len(unique_exam_paths),
             "Resultado": status,
             "Destino final": (prontuario_dest + " + " + aso_dest) if ready else "PENDENTES_CONFERENCIA",
@@ -2752,10 +2801,11 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
             "aso_candidates": [], "extract_aso_pages": [], "is_upseg_group": True,
             "source_files": [str(path) for path in source_paths],
             "exam_sources": [str(path) for path in unique_exam_paths],
-            "aso_source": str(aso_path), "duplicate_sources": [str(path) for path in duplicate_paths],
+            "aso_source": str(aso_path), "duplicate_sources": [str(path) for path in (duplicate_paths + duplicate_aso_paths)],
             "source_count": len(source_paths), "unique_pages": total_pages,
             "exam_checklist": checklist,
             "date_review_candidates": date_review_candidates,
+            "date_window_matches": date_window_matches,
             "date_review_required": required_date_review,
             "date_review_approved": False,
             "date_review_base_errors": base_errors,
