@@ -1,0 +1,21 @@
+# Atualização 2.3.6
+
+A versão 2.3.6 corrige a Central de Conferência.
+
+## O que mudou
+- Não informa mais que não há decisões manuais quando ainda existem pendências.
+- Tenta recuperar PDFs por todas as referências do item e pelo nome dentro das pastas temporárias da execução.
+- Mostra uma seção de recuperação para qualquer item pendente que não entrou nas listas normais.
+- Permite baixar os PDFs originais diretamente na Central (pendências, ASOs e itens de pacotes bloqueados).
+- Mantém a regra automática de 3 dias e exige confirmação explícita para exceções manuais.
+
+## Como testar
+1. Aguarde o Streamlit sincronizar o commit.
+2. Confira o cabeçalho Organizador Medicina Web 2.3.6.
+3. Faça um lote de teste com cópias fictícias/desidentificadas de PDFs e uma planilha Benner de teste.
+4. Confira se cada item com status de conferência aparece na Central.
+5. Abra o PDF, use BAIXAR PDF ORIGINAL, associe a um prontuário correto ou exclua somente do lote.
+6. Confirme que o contador de pendências diminui após cada decisão.
+7. Confirme que o botão final só libera quando todas as pendências forem resolvidas.
+
+Não envie PDFs clínicos, planilhas Benner, relatórios ou checkpoints para o GitHub.
