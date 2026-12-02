@@ -525,6 +525,10 @@ def _start_normal_processing(benner_upload, document_uploads) -> None:
             except (OSError, TypeError, ValueError):
                 recovered = False
 
+        if manifest is not None and not recovered:
+            st.error("O lote anterior existe, mas nem todos os PDFs continuam na pasta de entrada. Por segurança, interrompi a retomada e preservei os arquivos temporários existentes. Confira os resultados anteriores antes de limpar a sessão.")
+            return
+
         if recovered:
             st.info(
                 f"Lote recuperado: {len(staged)} PDFs já estavam preparados. "
