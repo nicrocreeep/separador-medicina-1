@@ -2568,7 +2568,7 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                 )
                 if (
                     delta_days is None
-                    or abs(delta_days) > ASO_EXAM_DATE_WINDOW_DAYS
+                    or not _within_aso_exam_date_window(doc_date, anchor_date)
                     or not requested_match_for_date_review
                     or not exact_name_confirmed
                     or not same_attendance_confirmed
