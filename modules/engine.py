@@ -30,7 +30,7 @@ except Exception:
 
 _ocr_engine = None
 _ocr_error = None
-ENGINE_VERSION = "2.3.4"
+ENGINE_VERSION = "2.3.5"
 ASO_EXAM_DATE_WINDOW_DAYS = 3
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "OrganizadorMedicina"
@@ -2298,15 +2298,102 @@ def _is_portal_radiograph_image_pdf(path: Path, pages_text: list[str]) -> bool:
     except Exception:
         return False
 
-def _cached_pdf_read(path: Path, content_cache: dict, progress_callback=None, file_index=1, file_total=1):
+OCR_CHECKPOINT_SCHEMA = 1
+
+
+def _ocr_checkpoint_path(path: Path, checkpoint_dir: Path | str, force_ocr: bool = False) -> tuple[Path, str]:
+    source_sha = file_sha256(Path(path))
+    mode = "force" if force_ocr else "base"
+    target_dir = Path(checkpoint_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target_dir, 0o700)
+    except OSError:
+        pass
+    return target_dir / f"{source_sha}_{mode}.json", source_sha
+
+
+def _load_ocr_checkpoint(path: Path, checkpoint_dir: Path | str | None,
+                         force_ocr: bool = False) -> tuple[list[str], str] | None:
+    """Carrega texto OCR finalizado de um PDF; nunca aceita cache de outro conteúdo."""
+    if checkpoint_dir is None:
+        return None
+    cache_path, source_sha = _ocr_checkpoint_path(path, checkpoint_dir, force_ocr)
+    try:
+        with cache_path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if (
+            payload.get("schema") != OCR_CHECKPOINT_SCHEMA
+            or payload.get("source_sha256") != source_sha
+            or payload.get("mode") != ("force" if force_ocr else "base")
+            or not isinstance(payload.get("pages"), list)
+            or not all(isinstance(page, str) for page in payload["pages"])
+            or not payload.get("pages")
+            or not isinstance(payload.get("method"), str)
+        ):
+            return None
+        return payload["pages"], payload["method"]
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def _save_ocr_checkpoint(path: Path, checkpoint_dir: Path | str | None,
+                         pages: list[str], method: str, force_ocr: bool = False) -> bool:
+    """Grava um checkpoint atômico após concluir a leitura de um PDF."""
+    if checkpoint_dir is None or not pages:
+        return False
+    cache_path, source_sha = _ocr_checkpoint_path(path, checkpoint_dir, force_ocr)
+    temp_path = cache_path.with_name(cache_path.name + f".{uuid.uuid4().hex}.tmp")
+    payload = {
+        "schema": OCR_CHECKPOINT_SCHEMA,
+        "source_sha256": source_sha,
+        "mode": "force" if force_ocr else "base",
+        "pages": pages,
+        "method": method,
+    }
+    try:
+        with temp_path.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(temp_path, cache_path)
+        return True
+    except OSError:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        # A indisponibilidade do cache não deve impedir o processamento normal.
+        return False
+
+
+def _cached_pdf_read(path: Path, content_cache: dict, progress_callback=None,
+                     file_index=1, file_total=1,
+                     checkpoint_dir: Path | str | None = None):
     key = str(path)
     if key in content_cache:
         cached = content_cache[key]
         if isinstance(cached, Exception):
             raise cached
         return cached
+
+    cached_pages = _load_ocr_checkpoint(path, checkpoint_dir, force_ocr=False)
+    if cached_pages is not None:
+        content_cache[key] = cached_pages
+        if progress_callback:
+            progress_callback(
+                0.18 * file_index / max(1, file_total),
+                f"Checkpoint OCR reutilizado {file_index}/{file_total} — {path.name}",
+            )
+        return cached_pages
+
     pages, method = extract_pdf_pages(path, progress_callback=progress_callback,
                                       file_index=file_index, file_total=file_total)
+    _save_ocr_checkpoint(path, checkpoint_dir, pages, method, force_ocr=False)
     content_cache[key] = (pages, method)
     return pages, method
 
@@ -2340,7 +2427,8 @@ def _deduplicate_aso_anchors(anchors: list[dict]) -> list[dict]:
 
 def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callback=None,
                        preloaded_document_info: dict | None = None, anchor_paths: set[str] | None = None,
-                       complement_mode: bool = False):
+                       complement_mode: bool = False,
+                       checkpoint_dir: Path | str | None = None):
     """Agrupa pacotes clínicos usando OCR/texto do documento: identidade, data e atendimento.
 
     Os nomes dos arquivos e seus códigos nunca participam da classificação ou associação.
@@ -2368,17 +2456,30 @@ def build_upseg_groups(files: list[Path], known_cpfs: set[str], progress_callbac
                                       f"Usando índice salvo {index}/{total_files} — {path.name}")
                 continue
 
-            pages, method = _cached_pdf_read(path, content_cache, progress_callback, index, total_files)
+            pages, method = _cached_pdf_read(
+                path, content_cache, progress_callback, index, total_files,
+                checkpoint_dir=checkpoint_dir,
+            )
             full = "\n".join(pages)
             preliminary_aso = any(page_is_aso(page) for page in pages)
             clinic_signal = _content_is_clinic_document(full)
             portal_exam_signal = _is_portal_exam_metadata_signal(full)
             if clinic_signal or preliminary_aso or portal_exam_signal:
-                # Preferência explícita por precisão: também aplica OCR nas páginas que
-                # já possuem texto nativo para recuperar campos preenchidos à mão.
-                pages, method = extract_pdf_pages(path, progress_callback=progress_callback,
-                                                   file_index=index, file_total=total_files, force_ocr=True,
-                                                   previous_pages=pages)
+                # Mantém a leitura complementar para recuperar campos manuscritos,
+                # mas salva o resultado final por PDF para não repetir OCR em uma retomada.
+                forced_pages = _load_ocr_checkpoint(path, checkpoint_dir, force_ocr=True)
+                if forced_pages is not None:
+                    pages, method = forced_pages
+                    if progress_callback:
+                        progress_callback(
+                            0.18 * index / max(1, total_files),
+                            f"Checkpoint OCR complementar reutilizado {index}/{total_files} — {path.name}",
+                        )
+                else:
+                    pages, method = extract_pdf_pages(path, progress_callback=progress_callback,
+                                                       file_index=index, file_total=total_files, force_ocr=True,
+                                                       previous_pages=pages)
+                    _save_ocr_checkpoint(path, checkpoint_dir, pages, method, force_ocr=True)
                 content_cache[str(path)] = (pages, method)
                 full = "\n".join(pages)
             analysis_pages = pages_for_document_analysis(pages)
@@ -3289,7 +3390,7 @@ def move_upseg_group_to_pending(item: dict) -> list[str]:
         moved_paths.append(str(destination))
     return moved_paths
 
-def analyze_pdfs(progress_callback=None) -> dict:
+def analyze_pdfs(progress_callback=None, checkpoint_dir: Path | str | None = None) -> dict:
     """Analisa PDFs comuns e agrupa pacotes UPSEG pelo conteúdo OCR/textual, sem mover nada."""
     init_db()
     ENTRY_DIR.mkdir(parents=True, exist_ok=True)
@@ -3300,7 +3401,7 @@ def analyze_pdfs(progress_callback=None) -> dict:
 
     known_cpfs = get_known_cpf_set()
     upseg_items, consumed_paths, upseg_ready, upseg_review, upseg_new, upseg_results, content_cache, _document_info = build_upseg_groups(
-        files, known_cpfs, progress_callback=progress_callback
+        files, known_cpfs, progress_callback=progress_callback, checkpoint_dir=checkpoint_dir
     )
     results = list(upseg_results)
     items = list(upseg_items)
