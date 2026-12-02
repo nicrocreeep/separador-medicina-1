@@ -1,46 +1,62 @@
-# Organizador Medicina Web 2.2.0
+# Organizador Medicina Web 2.3.0
 
-Aplicação Streamlit para processamento de documentos ocupacionais, identificação por Benner, agrupamento clínico UPSEG, checklist de exames, Central de Conferência e geração de dossiês ZIP.
+Aplicação Streamlit para leitura de documentos ocupacionais, importação da base Benner, agrupamento de pacotes UPSEG, conferência manual e geração de dossiês.
 
 ## Fluxo de uso
 
 1. Envie a planilha Benner atualizada e os PDFs ou ZIP com PDFs.
 2. Clique em **ANALISAR DOCUMENTOS**.
-3. Confira os resultados e alertas do checklist.
-4. Use a **Central de Conferência** para resolver todos os itens não associados:
-   - Visualize o PDF original, página por página.
-   - Escolha o prontuário de destino e clique em **JUNTAR AO PRONTUÁRIO**; ou
-   - Marque a confirmação e clique em **EXCLUIR DOCUMENTO DO LOTE**.
-   - Pacotes UPSEG bloqueados exclusivamente pela quantidade mínima de laudos podem ser visualizados e confirmados manualmente.
-   - Pacotes/documentos incorretos podem ser excluídos do lote.
-5. Quando não houver itens aguardando decisão, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
+3. Confira o resumo, o relatório preliminar e os alertas de checklist.
+4. Use a **Central de Conferência** para resolver documentos não associados:
+   - Visualize o PDF original;
+   - Junte um documento a um prontuário confirmado;
+   - Monte manualmente um pacote a partir de um ASO parcialmente reconhecido, escolhendo o colaborador no Benner, o atendimento, a data e os laudos;
+   - Confirme manualmente um pacote bloqueado somente pela quantidade mínima de laudos; ou
+   - Exclua o item do lote.
+5. Quando todos os itens tiverem sido associados, montados, confirmados ou excluídos, clique em **CONFIRMAR E GERAR DOSSIÊS ZIP**.
 6. Baixe o ZIP dos dossiês e o relatório CSV.
 
-## Central de Conferência 2.2.0
+## Atualização 2.3.0 — Associação por data e montagem manual
 
-- É o único ponto da aplicação para resolver documentos não associados.
-- Não pede nome de quem conferiu.
-- Não contém mais seção para reclassificar PDFs já incluídos em pacotes.
-- Permite anexar um PDF pendente a um pacote clínico com identidade/atendimento confirmados.
-- Permite excluir a cópia enviada nesta sessão do lote.
-- Permite confirmar manualmente pacote UPSEG bloqueado somente pela quantidade mínima de laudos, desde que identidade, ASO, data e atendimento estejam confirmados e não exista bloqueio de data.
-- A pré-visualização só é exibida antes da confirmação final. Depois da movimentação, a Central é encerrada para evitar tentar abrir caminhos temporários já movimentados.
-- O botão final fica bloqueado enquanto existir qualquer item sem decisão.
+### Janela de 5 dias entre ASO e exame
 
-## Checklist
+- Um exame pode ser associado ao mesmo atendimento quando sua data estiver até 5 dias antes ou depois da data do ASO.
+- A associação automática exige nome completo compatível, mesmo tipo de atendimento, exame solicitado no ASO (ou ficha clínica reconhecida) e confirmação forte de identidade por CPF ou data de nascimento corroborada.
+- O prontuário e a pasta final usam a data do ASO como referência, portanto exames de dias diferentes dentro da janela não criam pastas separadas.
+- Quando falta CPF/data de nascimento corroborada, mas nome, atendimento e exame são compatíveis, o documento vira candidato à conferência manual.
+- Diferença superior a 5 dias não é associada automaticamente. A mesma regra vale para associação manual quando a data do exame está legível.
+- Se houver mais de um ASO concorrente para a mesma pessoa, a associação ambígua continua para conferência.
 
-Exames ausentes ou correspondências inconclusivas não bloqueiam a movimentação quando identidade e associação do pacote estão seguras. O prontuário é marcado como **MOVIMENTADO COM RESSALVAS** e o relatório lista os exames não localizados. Isso não significa que o prontuário esteja clinicamente completo.
+### Deduplicação de ASOs
 
-## Exclusão manual
+- ASOs byte-a-byte idênticos são consolidados em uma única âncora por SHA-256 antes da associação.
+- A duplicata é registrada no relatório e tratada junto das fontes do pacote, em vez de competir como um segundo atendimento.
+- O sistema não considera documentos diferentes como duplicados apenas por terem o mesmo nome.
 
-A opção **EXCLUIR DO LOTE** remove apenas a cópia temporária enviada ao aplicativo, no momento da confirmação final. Ela não apaga o arquivo original que permanece no computador do usuário. O documento excluído não entra no ZIP final.
+### Montagem manual a partir de ASO parcialmente reconhecido
 
-## Arquivos e dados
+- A Central exibe ASOs isolados que foram reconhecidos parcialmente, mas não puderam ser usados automaticamente.
+- O usuário visualiza o PDF, pesquisa e seleciona o funcionário no Benner, confirma o tipo de atendimento e a data, escolhe os laudos e confirma o conjunto.
+- Os PDFs escolhidos entram no mesmo fluxo de consolidação do prontuário e separação do ASO.
+- Documentos com data legível a mais de 5 dias do ASO são retirados da lista e não podem ser anexados àquele pacote.
+- Quando a data não pode ser lida, o sistema não inventa uma data: a decisão depende da conferência visual e da confirmação explícita.
+- Um documento escolhido manualmente não é movimentado uma segunda vez como arquivo individual.
 
-- Código-fonte fica no GitHub.
-- PDFs e planilhas enviados são processados na sessão do aplicativo.
-- O aplicativo gera somente ZIP dos dossiês e relatório CSV; não gera ZIP separado de pendências/continuidade.
-- Erros técnicos que deixarem PDFs na Entrada podem ser incluídos no ZIP principal em `ARQUIVOS_NAO_MOVIMENTADOS`, acompanhados do registro no relatório.
+### Central e checklist
+
+- A Central continua sendo o único local para resolver itens não associados.
+- Não solicita nome de quem conferiu.
+- Não contém seção para reclassificar PDFs que já foram corretamente agrupados.
+- Exames faltantes ou inconclusivos no checklist não bloqueiam a movimentação quando identidade e associação estão seguras; o dossiê recebe **MOVIMENTADO COM RESSALVAS**.
+- Bloqueios de identidade, tipo de atendimento, data fora da janela ou estrutura do PDF continuam exigindo conferência.
+- Não é gerado ZIP separado de pendências/continuidade.
+
+## Segurança e dados
+
+- A exclusão manual remove somente a cópia temporária enviada ao aplicativo; não apaga o arquivo original no computador do usuário.
+- A confirmação final exige que todos os itens sem associação tenham uma decisão na Central.
+- Falhas técnicas podem deixar arquivos preservados na área de não movimentados e registradas no relatório.
+- O Community Cloud usa armazenamento temporário. Baixe os dossiês e o relatório antes de encerrar a sessão.
 - Não coloque prontuários, planilhas Benner, bancos operacionais ou relatórios reais no repositório GitHub.
 
 ## Testes
@@ -52,4 +68,4 @@ python -m compileall -q app.py modules tests
 python -m unittest discover -s tests -v
 ```
 
-A Central deve ser validada primeiro com PDFs fictícios ou anonimizados no Streamlit Cloud, antes do uso operacional.
+A versão deve ser validada primeiro com PDFs fictícios ou anonimizados no Streamlit Cloud antes de uso operacional.
