@@ -18,7 +18,7 @@ def _safe_pdf_path(raw_path: str, engine) -> Path:
 
 
 def _date_outside_aso_window(document_date: str, aso_date: str, engine) -> int | None:
-    """Retorna o desvio em dias quando o exame está fora da janela de 5 dias."""
+    """Retorna o desvio em dias quando o exame está fora da janela de 3 dias."""
     if not document_date or not aso_date:
         return None
     delta = engine._signed_date_difference_days(str(document_date), str(aso_date))
