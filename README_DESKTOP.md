@@ -15,7 +15,8 @@ Esta versão é uma interface Windows local para o motor documental existente. E
 - Montagem manual de pacote a partir de ASO parcial, com seleção de funcionário no Benner, atendimento, data e laudos.
 - Confirmação manual de pacote bloqueado somente pela quantidade de laudos.
 - Aprovação manual dos casos de correspondência de data sinalizados.
-- Complementação de pendências existentes com ASOs novos, reutilizando o índice local.
+- Seleção das páginas de ASO encontradas dentro de prontuários para gerar cópias independentes, preservando o prontuário completo.
+- Complementação de pendências existentes com ASOs novos, reutilizando o índice local e checkpoints individuais.
 - Movimentação final e relatório CSV.
 
 ## Instalação no Windows
