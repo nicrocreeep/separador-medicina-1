@@ -156,6 +156,12 @@ class OrganizadorDesktop:
         self.preview_path_index = 0
         self.preview_page = 0
         self.preview_photo = None
+        self.preview_fit_mode = "page"
+        self.preview_zoom = 1.0
+        self.preview_total_pages = 0
+        self.preview_canvas_window = None
+        self.preview_resize_after = None
+        self._last_preview_size = None
         self.tree_items: dict[str, int] = {}
         self.target_items: list[int] = []
         self.report_path: Path | None = None
@@ -330,7 +336,7 @@ class OrganizadorDesktop:
         ttk.Label(info, textvariable=self.central_summary, style="Subheader.TLabel").pack(anchor="w")
         ttk.Label(
             info,
-            text="Selecione uma pendência à esquerda. Confira o PDF à direita antes de anexar, confirmar ou excluir.",
+            text="Selecione uma pendência à esquerda. As ações ficam visíveis acima do PDF; use os controles para ajustar e percorrer o documento.",
             foreground="#52616b",
         ).pack(anchor="w", pady=(3, 8))
 
@@ -352,10 +358,14 @@ class OrganizadorDesktop:
         self.pending_tree.column("kind", width=110, stretch=False)
         self.pending_tree.column("employee", width=140, stretch=True)
         self.pending_tree.column("reason", width=240, stretch=True)
+        self.pending_tree.grid(row=0, column=0, sticky="nsew")
         yscroll = ttk.Scrollbar(left, orient="vertical", command=self.pending_tree.yview)
-        self.pending_tree.configure(yscrollcommand=yscroll.set)
-        self.pending_tree.pack(side="left", fill="both", expand=True)
-        yscroll.pack(side="right", fill="y")
+        yscroll.grid(row=0, column=1, sticky="ns")
+        xscroll = ttk.Scrollbar(left, orient="horizontal", command=self.pending_tree.xview)
+        xscroll.grid(row=1, column=0, sticky="ew")
+        self.pending_tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        left.rowconfigure(0, weight=1)
+        left.columnconfigure(0, weight=1)
         self.pending_tree.bind("<<TreeviewSelect>>", self._on_pending_selected)
 
         detail = ttk.LabelFrame(right, text="Conferência do documento", padding=10)
@@ -365,27 +375,9 @@ class OrganizadorDesktop:
         self.item_meta = tk.StringVar(value="")
         ttk.Label(detail, textvariable=self.item_meta, wraplength=850, justify="left").pack(anchor="w", pady=(4, 8))
 
-        pdf_bar = ttk.Frame(detail)
-        pdf_bar.pack(fill="x")
-        self.pdf_file_combo = ttk.Combobox(pdf_bar, state="readonly", width=55)
-        self.pdf_file_combo.pack(side="left", fill="x", expand=True)
-        self.pdf_file_combo.bind("<<ComboboxSelected>>", self._on_pdf_file_change)
-        ttk.Button(pdf_bar, text="◀ Página", command=lambda: self._change_page(-1)).pack(side="left", padx=(6, 2))
-        ttk.Button(pdf_bar, text="Página ▶", command=lambda: self._change_page(1)).pack(side="left", padx=2)
-        ttk.Button(pdf_bar, text="Abrir PDF", command=self._open_selected_pdf).pack(side="left", padx=(6, 0))
-
-        preview_frame = ttk.Frame(detail)
-        preview_frame.pack(fill="both", expand=True, pady=(8, 8))
-        self.pdf_canvas = tk.Canvas(preview_frame, background="#3b4650", highlightthickness=0)
-        self.pdf_canvas.pack(side="left", fill="both", expand=True)
-        canvas_scroll = ttk.Scrollbar(preview_frame, orient="vertical", command=self.pdf_canvas.yview)
-        canvas_scroll.pack(side="right", fill="y")
-        self.pdf_canvas.configure(yscrollcommand=canvas_scroll.set)
-        self.pdf_image_label = ttk.Label(self.pdf_canvas)
-        self.pdf_canvas.create_window((8, 8), window=self.pdf_image_label, anchor="nw")
-
+        # Ações ficam antes da área expansível do PDF para nunca desaparecerem abaixo da tela.
         controls = ttk.LabelFrame(detail, text="Ações disponíveis", padding=8)
-        controls.pack(fill="x")
+        controls.pack(fill="x", pady=(0, 8))
         target_row = ttk.Frame(controls)
         target_row.pack(fill="x")
         ttk.Label(target_row, text="Prontuário de destino:").pack(side="left")
@@ -393,6 +385,7 @@ class OrganizadorDesktop:
         self.target_combo.pack(side="left", fill="x", expand=True, padx=8)
         self.attach_button = ttk.Button(target_row, text="JUNTAR AO PRONTUÁRIO", command=self._attach_selected)
         self.attach_button.pack(side="left")
+
         action_row = ttk.Frame(controls)
         action_row.pack(fill="x", pady=(8, 0))
         self.manual_aso_button = ttk.Button(
@@ -407,14 +400,55 @@ class OrganizadorDesktop:
             action_row, text="Confirmar pacote revisado", command=self._confirm_blocked_package
         )
         self.confirm_package_button.pack(side="left", padx=6)
-        self.exclude_button = ttk.Button(
-            action_row, text="EXCLUIR DO LOTE", command=self._exclude_selected
-        )
-        self.exclude_button.pack(side="right")
         self.exclude_package_button = ttk.Button(
             action_row, text="Excluir pacote", command=self._exclude_blocked_package
         )
-        self.exclude_package_button.pack(side="right", padx=6)
+        self.exclude_package_button.pack(side="right", padx=(6, 0))
+        self.exclude_button = ttk.Button(
+            action_row, text="EXCLUIR EXAME DO LOTE", command=self._exclude_selected
+        )
+        self.exclude_button.pack(side="right")
+
+        pdf_toolbar = ttk.Frame(detail)
+        pdf_toolbar.pack(fill="x")
+        file_row = ttk.Frame(pdf_toolbar)
+        file_row.pack(fill="x")
+        self.pdf_file_combo = ttk.Combobox(file_row, state="readonly", width=44)
+        self.pdf_file_combo.pack(side="left", fill="x", expand=True)
+        self.pdf_file_combo.bind("<<ComboboxSelected>>", self._on_pdf_file_change)
+        ttk.Button(file_row, text="◀ Página", command=lambda: self._change_page(-1)).pack(side="left", padx=(6, 2))
+        self.pdf_page_var = tk.StringVar(value="Página —")
+        ttk.Label(file_row, textvariable=self.pdf_page_var, width=13, anchor="center").pack(side="left", padx=4)
+        ttk.Button(file_row, text="Página ▶", command=lambda: self._change_page(1)).pack(side="left", padx=2)
+        ttk.Button(file_row, text="Abrir PDF", command=self._open_selected_pdf).pack(side="left", padx=(6, 0))
+
+        view_row = ttk.Frame(pdf_toolbar)
+        view_row.pack(fill="x", pady=(5, 0))
+        ttk.Label(view_row, text="Visualização:").pack(side="left")
+        ttk.Button(view_row, text="Ajustar à página", command=lambda: self._set_preview_fit("page")).pack(side="left", padx=(6, 3))
+        ttk.Button(view_row, text="Ajustar à largura", command=lambda: self._set_preview_fit("width")).pack(side="left", padx=3)
+        ttk.Button(view_row, text="− Zoom", command=lambda: self._zoom_preview(0.85)).pack(side="left", padx=(12, 3))
+        ttk.Button(view_row, text="+ Zoom", command=lambda: self._zoom_preview(1.18)).pack(side="left", padx=3)
+        ttk.Label(view_row, text="Dica: Ctrl + roda do mouse altera o zoom.", foreground="#52616b").pack(side="left", padx=8)
+
+        preview_frame = ttk.Frame(detail)
+        preview_frame.pack(fill="both", expand=True, pady=(7, 0))
+        preview_frame.rowconfigure(0, weight=1)
+        preview_frame.columnconfigure(0, weight=1)
+        self.pdf_canvas = tk.Canvas(
+            preview_frame, background="#3b4650", highlightthickness=0, xscrollincrement=30, yscrollincrement=30
+        )
+        self.pdf_canvas.grid(row=0, column=0, sticky="nsew")
+        canvas_y_scroll = ttk.Scrollbar(preview_frame, orient="vertical", command=self.pdf_canvas.yview)
+        canvas_y_scroll.grid(row=0, column=1, sticky="ns")
+        canvas_x_scroll = ttk.Scrollbar(preview_frame, orient="horizontal", command=self.pdf_canvas.xview)
+        canvas_x_scroll.grid(row=1, column=0, sticky="ew")
+        self.pdf_canvas.configure(yscrollcommand=canvas_y_scroll.set, xscrollcommand=canvas_x_scroll.set)
+        self.pdf_image_label = ttk.Label(self.pdf_canvas, anchor="center")
+        self.preview_canvas_window = self.pdf_canvas.create_window((8, 8), window=self.pdf_image_label, anchor="nw")
+        self.pdf_canvas.bind("<MouseWheel>", self._on_preview_mousewheel)
+        self.pdf_image_label.bind("<MouseWheel>", self._on_preview_mousewheel)
+        self.pdf_canvas.bind("<Configure>", self._on_preview_resize)
         self._set_central_action_state("none")
 
     def _build_report_tab(self):
@@ -878,6 +912,8 @@ class OrganizadorDesktop:
         self.preview_photo = None
         self.pdf_image_label.configure(image="", text="")
         self.pdf_canvas.configure(scrollregion=(0, 0, 0, 0))
+        self.pdf_page_var.set("Página —")
+        self.preview_total_pages = 0
         if path is None:
             self.pdf_image_label.configure(text="Selecione uma pendência para visualizar o PDF.")
             return
@@ -889,21 +925,91 @@ class OrganizadorDesktop:
                 if document.is_encrypted or len(document) == 0:
                     raise ValueError("PDF protegido ou sem páginas.")
                 self.preview_page = max(0, min(self.preview_page, len(document) - 1))
+                self.preview_total_pages = len(document)
                 page = document[self.preview_page]
-                scale = min(1.45, 1080 / max(1, page.rect.width))
+
+                canvas_width = self.pdf_canvas.winfo_width()
+                canvas_height = self.pdf_canvas.winfo_height()
+                available_width = max(420, canvas_width - 34)
+                available_height = max(300, canvas_height - 34)
+                if self.preview_fit_mode == "page":
+                    scale = min(available_width / max(1, page.rect.width),
+                                available_height / max(1, page.rect.height))
+                elif self.preview_fit_mode == "width":
+                    scale = available_width / max(1, page.rect.width)
+                else:
+                    scale = self.preview_zoom
+                scale = max(0.25, min(float(scale), 3.0))
+
                 pix = page.get_pixmap(matrix=engine.fitz.Matrix(scale, scale), alpha=False)
                 encoded = base64.b64encode(pix.tobytes("png")).decode("ascii")
                 self.preview_photo = tk.PhotoImage(data=encoded)
                 self.pdf_image_label.configure(
                     image=self.preview_photo,
-                    text=f"{path.name} — página {self.preview_page + 1}/{len(document)}",
+                    text=f"{path.name} — página {self.preview_page + 1} de {len(document)}",
                     compound="top",
+                    anchor="center",
                 )
-                self.pdf_canvas.configure(
-                    scrollregion=(0, 0, self.preview_photo.width() + 20, self.preview_photo.height() + 60)
-                )
+                self.pdf_canvas.update_idletasks()
+                bounds = self.pdf_canvas.bbox("all")
+                if bounds:
+                    self.pdf_canvas.configure(
+                        scrollregion=(0, 0, max(bounds[2] + 8, canvas_width), max(bounds[3] + 8, canvas_height))
+                    )
+                else:
+                    self.pdf_canvas.configure(scrollregion=(0, 0, pix.width + 24, pix.height + 48))
+                self.pdf_canvas.xview_moveto(0)
+                self.pdf_canvas.yview_moveto(0)
+                self.pdf_page_var.set(f"Página {self.preview_page + 1} de {len(document)}")
         except Exception as exc:
             self.pdf_image_label.configure(text=f"Não foi possível abrir {path.name}:\n{exc}")
+            self.pdf_page_var.set("Falha ao abrir PDF")
+
+    def _set_preview_fit(self, mode: str):
+        if mode not in {"page", "width"}:
+            return
+        self.preview_fit_mode = mode
+        self._render_preview(
+            self.preview_paths[self.preview_path_index] if self.preview_paths else None
+        )
+
+    def _zoom_preview(self, factor: float):
+        if not self.preview_paths:
+            return
+        if self.preview_fit_mode != "zoom":
+            # O modo de zoom começa em 100%; os modos de ajuste permanecem disponíveis.
+            self.preview_zoom = 1.0
+        self.preview_fit_mode = "zoom"
+        self.preview_zoom = max(0.35, min(3.0, self.preview_zoom * factor))
+        self._render_preview(self.preview_paths[self.preview_path_index])
+
+    def _on_preview_mousewheel(self, event):
+        if event.state & 0x0004:
+            self._zoom_preview(1.10 if event.delta > 0 else 0.90)
+        elif event.state & 0x0001:
+            self.pdf_canvas.xview_scroll(int(-event.delta / 120 * 3), "units")
+        else:
+            self.pdf_canvas.yview_scroll(int(-event.delta / 120 * 3), "units")
+        return "break"
+
+    def _on_preview_resize(self, event=None):
+        if self.preview_fit_mode not in {"page", "width"} or not self.preview_paths:
+            return
+        size = (self.pdf_canvas.winfo_width(), self.pdf_canvas.winfo_height())
+        if size == self._last_preview_size or min(size) < 100:
+            return
+        self._last_preview_size = size
+        if self.preview_resize_after is not None:
+            try:
+                self.root.after_cancel(self.preview_resize_after)
+            except tk.TclError:
+                pass
+        self.preview_resize_after = self.root.after(
+            180,
+            lambda: self._render_preview(
+                self.preview_paths[self.preview_path_index] if self.preview_paths else None
+            ),
+        )
 
     def _change_page(self, delta: int):
         if not self.preview_paths:
