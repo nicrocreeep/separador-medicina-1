@@ -286,7 +286,8 @@ class OrganizadorDesktop:
         self.batch_combo = ttk.Combobox(resume, state="readonly")
         self.batch_combo.pack(side="left", fill="x", expand=True)
         ttk.Button(resume, text="Atualizar lista", command=self._scan_batches).pack(side="left", padx=6)
-        ttk.Button(resume, text="RETOMAR LOTE", command=self._resume_selected).pack(side="left")
+        self.resume_button = ttk.Button(resume, text="RETOMAR LOTE", command=self._resume_selected)
+        self.resume_button.pack(side="left")
 
         comp = ttk.LabelFrame(self.tab_batch, text="Complementar prontuários já pendentes com novos ASOs", padding=12)
         comp.pack(fill="x", pady=(12, 0))
@@ -298,10 +299,11 @@ class OrganizadorDesktop:
             ),
             wraplength=1000,
         ).pack(anchor="w")
-        ttk.Button(
+        self.complement_button = ttk.Button(
             comp, text="SELECIONAR NOVOS ASOs E COMPLEMENTAR",
             command=self._start_complement,
-        ).pack(anchor="w", pady=(8, 0))
+        )
+        self.complement_button.pack(anchor="w", pady=(8, 0))
 
         status = ttk.LabelFrame(self.tab_batch, text="Andamento", padding=12)
         status.pack(fill="both", expand=True, pady=(12, 0))
@@ -433,6 +435,7 @@ class OrganizadorDesktop:
         ).pack(side="left", padx=6)
         ttk.Button(buttons, text="Abrir pasta de dossiês", command=lambda: self._open_path(Path(engine.DOSSIER_DIR))).pack(side="left", padx=6)
         ttk.Button(buttons, text="Abrir pasta de pendências", command=lambda: self._open_path(Path(engine.PENDING_DIR))).pack(side="left")
+        ttk.Button(buttons, text="Abrir relatório CSV", command=self._open_report).pack(side="left", padx=6)
         self.output_tree = ttk.Treeview(
             self.tab_report, columns=("type", "employee", "date", "result", "destination"),
             show="headings",
@@ -698,15 +701,16 @@ class OrganizadorDesktop:
 
     def _set_busy(self, state: bool):
         self.busy = bool(state)
-        for button in (self.start_button, self.finalize_button):
+        for button in (
+            self.start_button, self.resume_button, self.complement_button,
+            self.finalize_button, self.attach_button,
+        ):
             try:
                 button.configure(state="disabled" if self.busy else "normal")
             except (AttributeError, tk.TclError):
                 pass
-        try:
-            self.attach_button.configure(state="disabled" if self.busy else "normal")
-        except (AttributeError, tk.TclError):
-            pass
+        if self.busy:
+            self._set_central_action_state("none")
 
     def _poll_events(self):
         try:
@@ -1370,6 +1374,14 @@ class OrganizadorDesktop:
                 subprocess.Popen(["xdg-open", str(path)])
         except Exception as exc:
             messagebox.showerror("Abrir arquivo", str(exc))
+
+    def _open_report(self):
+        if self.report_path and self.report_path.is_file():
+            self._open_path(self.report_path)
+        elif self.batch_manifest.get("report"):
+            self._open_path(Path(self.batch_manifest["report"]))
+        else:
+            messagebox.showinfo("Relatório", "Ainda não existe relatório de movimentação.")
 
     def _on_close(self):
         if self.busy:
