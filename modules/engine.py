@@ -3730,7 +3730,7 @@ def analyze_pdfs(progress_callback=None, checkpoint_dir: Path | str | None = Non
         "exam_checklist_alert_count": len(checklist_alert_items),
     }
 
-def analyze_pending_complement(aso_paths: list[Path], progress_callback=None) -> dict:
+def analyze_pending_complement(aso_paths: list[Path], progress_callback=None, checkpoint_dir: Path | str | None = None) -> dict:
     """Relaciona ASOs recém-chegados somente com PDFs já guardados em PENDENTES_CONFERENCIA.
 
     Os documentos pendentes são indexados uma vez. Nas próximas complementações, o app
@@ -3772,6 +3772,7 @@ def analyze_pending_complement(aso_paths: list[Path], progress_callback=None) ->
     built = build_upseg_groups(
         all_paths, known_cpfs, progress_callback=progress_callback,
         preloaded_document_info=cached_info, anchor_paths=selected_keys, complement_mode=True,
+        checkpoint_dir=checkpoint_dir,
     )
     built_items, _consumed, _ready_count, _review_count, new_people, built_results, _content_cache, document_info = built
 
