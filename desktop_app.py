@@ -545,7 +545,11 @@ class OrganizadorDesktop:
 
                 if manifest.get("mode") == "complement":
                     selected_asos = [Path(p) for p in manifest.get("staged_files", [])]
-                    result = engine.analyze_pending_complement(selected_asos, progress_callback=progress)
+                    result = engine.analyze_pending_complement(
+                        selected_asos,
+                        progress_callback=progress,
+                        checkpoint_dir=Path(manifest["checkpoint_dir"]),
+                    )
                 else:
                     result = engine.analyze_pdfs(
                         progress_callback=progress,
