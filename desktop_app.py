@@ -427,6 +427,10 @@ class OrganizadorDesktop:
             command=self._confirm_and_move,
         )
         self.finalize_button.pack(side="left")
+        ttk.Button(
+            buttons, text="Separar ASOs encontrados dentro de prontuários",
+            command=self._choose_aso_extractions,
+        ).pack(side="left", padx=6)
         ttk.Button(buttons, text="Abrir pasta de dossiês", command=lambda: self._open_path(Path(engine.DOSSIER_DIR))).pack(side="left", padx=6)
         ttk.Button(buttons, text="Abrir pasta de pendências", command=lambda: self._open_path(Path(engine.PENDING_DIR))).pack(side="left")
         self.output_tree = ttk.Treeview(
@@ -1207,6 +1211,68 @@ class OrganizadorDesktop:
         self.finalize_button.configure(
             state="disabled" if self.batch_manifest.get("status") == "finished" or self.busy else "normal"
         )
+
+    def _choose_aso_extractions(self):
+        if self.analysis is None:
+            return
+        candidates = [
+            (index, item, candidate)
+            for index, item in enumerate(self.analysis.get("items", []))
+            for candidate in (item.get("aso_candidates") or [])
+        ]
+        if not candidates:
+            messagebox.showinfo("Separação de ASOs", "Nenhum ASO independente foi detectado dentro dos prontuários deste lote.")
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Selecionar páginas de ASO para separar")
+        dialog.geometry("900x620")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(
+            frame,
+            text="O prontuário completo será preservado. Marque somente as páginas que devem gerar uma cópia independente do ASO.",
+            wraplength=860,
+        ).pack(anchor="w", pady=(0, 10))
+
+        vars_by_item: dict[int, list[tuple[dict, tk.BooleanVar]]] = {}
+        canvas = tk.Canvas(frame, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        for item_index, item, candidate in candidates:
+            bucket = vars_by_item.setdefault(item_index, [])
+            row = manual_review._row_for_item(self.analysis, item)
+            existing = any(
+                int(chosen.get("page_index", -1)) == int(candidate.get("page_index", -2))
+                for chosen in (item.get("extract_aso_pages") or [])
+            )
+            variable = tk.BooleanVar(value=existing)
+            bucket.append((candidate, variable))
+            label = (
+                f"{row.get('Arquivo original') or item.get('source', '')} — "
+                f"página {candidate.get('page_number')} — data {candidate.get('date')} — "
+                f"{candidate.get('attendance_type') or item.get('attendance_type') or 'atendimento não identificado'}"
+            )
+            ttk.Checkbutton(inner, text=label, variable=variable).pack(anchor="w", pady=3)
+
+        def save_selection():
+            for item_index, values in vars_by_item.items():
+                self.analysis["items"][item_index]["extract_aso_pages"] = [
+                    candidate for candidate, variable in values if variable.get()
+                ]
+            self._save_current_analysis()
+            dialog.destroy()
+            messagebox.showinfo("Separação de ASOs", "Seleções salvas. O ASO independente será criado durante a movimentação final.")
+
+        ttk.Button(frame, text="SALVAR SELEÇÃO DE PÁGINAS", style="Primary.TButton", command=save_selection).pack(fill="x", pady=(10, 0))
 
     def _confirm_and_move(self):
         if self.busy or self.analysis is None:
