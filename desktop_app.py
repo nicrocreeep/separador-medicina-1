@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from modules import engine, manual_review
 
-DESKTOP_VERSION = "1.0.0"
+DESKTOP_VERSION = "1.0.1"
 APP_TITLE = "Organizador Medicina — Desktop"
 MAX_ZIP_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ZIP_RATIO = 250
